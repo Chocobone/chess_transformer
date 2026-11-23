@@ -18,7 +18,7 @@ upload_inputs.sh ─→ Hugging Face (비공개)
                                     submit_dump.sh runs/gpu/R1 … ─→      dump.sbatch (모델 출력 덤프)
                                     submit_match.sh 이름:… ───────→      match.sbatch (대국)
                                     submit_quality.sh base R1 … ──→      quality.sbatch (C4 탐색, CPU)
-결과 묶음 scp  ←──────────────
+결과 묶음 HF·scp ←────────────
 mydocs/test_result/에 정리
 ```
 
@@ -268,12 +268,67 @@ bash gpu_train/collect.sh R1          # → runs/gpu/collect/R1_{시각}.tar.gz
   - 재개 횟수와 step
   - 작업별 시도 기록
 
-로컬로 가져온다. 저장소 루트에 바로 풀지 않는다:
+로컬로 가져온다. 저장소 루트에 바로 풀지 않는다. 아래는 R1 묶음 예이고, 캐시·대국 등 `runs/gpu/collect/`의 다른 묶음도 같은 방법으로 옮긴다.
+
+### Hugging Face로 옮기기 (기본)
+
+결과 묶음은 입력 저장소와 다른 비공개 저장소 `chocobone/player_chessengine-results`의 `collect/` 아래에 올린다. 입력 저장소에 섞지 않고, 서버 토큰의 쓰기 범위를 결과 저장소 하나로 줄이기 위해서다.
+
+- 서버 토큰: **결과 저장소에만 쓰기 권한을 준 fine-grained 토큰**을 쓴다. 입력을 받는 데 필요한 읽기 권한(`chocobone/player_chessengine`)도 같은 토큰에 넣거나, 입력을 받을 때만 따로 로그인한다.
+- 로컬 토큰: 결과 저장소를 읽을 수 있어야 한다.
+
+서버에서 (저장소 루트, 묶음을 만든 뒤):
 
 ```bash
-scp 사용자@서버:/서버의/저장소/경로/runs/gpu/collect/R1_*.tar.gz runs/gpu/collect/
+source gpu_train/site.env
+source "$CONDA_SH" && conda activate "$CONDA_ENV"
+hf auth login                      # 처음 한 번
+python - runs/gpu/collect/R1_*.tar.gz <<'EOF'
+import sys
+from pathlib import Path
+from huggingface_hub import HfApi
+repo = "chocobone/player_chessengine-results"
+api = HfApi()
+api.create_repo(repo, repo_type="model", private=True, exist_ok=True)
+assert api.repo_info(repo, repo_type="model").private, f"{repo}가 공개 저장소다"
+for f in sys.argv[1:]:
+    c = api.upload_file(path_or_fileobj=f, path_in_repo=f"collect/{Path(f).name}",
+                        repo_id=repo, repo_type="model", commit_message=f"결과 {Path(f).name}")
+    print(Path(f).name, c.oid)
+EOF
+sha256sum runs/gpu/collect/R1_*.tar.gz
+```
+
+같은 이름의 파일을 다시 올리면 덮어쓴다(이전 것은 저장소 이력에 남는다). 출력된 파일 이름, 커밋 해시, SHA-256을 기록해 둔다.
+
+로컬에서 (저장소 루트, `huggingface_hub`가 있는 환경. 예: `conda activate hf-tools`):
+
+```bash
+python - <<'EOF'
+from huggingface_hub import hf_hub_download
+name = "R1_20261109_135827.tar.gz"    # 서버 출력의 파일 이름
+print(hf_hub_download("chocobone/player_chessengine-results", f"collect/{name}",
+                      repo_type="model", local_dir="runs/gpu"))   # → runs/gpu/collect/{name}
+EOF
+sha256sum runs/gpu/collect/R1_*.tar.gz     # 서버 값과 같아야 한다
 mkdir -p runs/gpu/collect/R1 && tar -xzf runs/gpu/collect/R1_*.tar.gz -C runs/gpu/collect/R1
 ```
+
+`local_dir="runs/gpu"`로 받으면 저장소 안 경로 `collect/…`가 이어져 `runs/gpu/collect/`에 들어간다. `runs/gpu/.cache/huggingface/`에 내려받기 기록이 생기는데, `runs/`는 git 제외 폴더다.
+
+### 직접 전송 (대안)
+
+로컬에서 서버로 ssh가 되면:
+
+```bash
+scp '사용자@서버:/서버의/저장소/경로/runs/gpu/collect/R1_*.tar.gz' runs/gpu/collect/
+sha256sum runs/gpu/collect/R1_*.tar.gz
+mkdir -p runs/gpu/collect/R1 && tar -xzf runs/gpu/collect/R1_*.tar.gz -C runs/gpu/collect/R1
+```
+
+원격 경로를 작은따옴표로 감싸야 로컬 셸이 `*`를 먼저 풀지 않는다.
+
+### 정리
 
 `mydocs/test_result/task_m100_{N}_test.md`에 정리한다. `{N}`은 그 학습을 맡은 이슈 번호다. 정리할 항목은 학습 가이드 7절과 같다.
 

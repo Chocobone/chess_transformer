@@ -1,5 +1,6 @@
 """Task #14 2단계: 베이스 q 캐시 작업(cache.sbatch, submit_cache.sh)과 검증 도구(gpu_train/check_cache.py)."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -165,10 +166,41 @@ def test_cache_job_end_to_end(workspace):
     assert_same_cache(dict(np.load(cache)), reference)
 
 
+def write_manifest(path, files):
+    """make_manifest.sh와 같은 형식: 머리 주석(크기 줄 포함) 뒤에 `해시  경로` 줄."""
+    lines = [f"# 입력 파일 {len(files)}개. 확인: bash gpu_train/check_inputs.sh", "# 만든 날: 테스트"]
+    lines += [f"# {f.stat().st_size} bytes  {f.as_posix()}" for f in files]
+    lines += [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.as_posix()}" for f in files]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def manifest_env(root, base, manifest):
+    return {"SITE_ENV": str(root / "none.env"), "CACHE_BASE": base.as_posix(),
+            "CACHE_DATA_ROOT": (root / "data").as_posix(), "CACHE_LOG_ROOT": str(root / "logs"),
+            "CACHE_MANIFEST": str(manifest), "CACHE_DEVICE": "cpu"}
+
+
+def test_cache_job_input_check_ignores_size_comments(workspace):
+    """머리의 크기 주석 줄(`# N bytes  경로`)을 해시 줄로 세지 않는다 (Task #14 서버 작업 221634~6 실패 원인)."""
+    root, data_dir, base = workspace
+    (data_dir / "stats.json").write_text("{}", encoding="utf-8")
+    manifest = root / "inputs.sha256"
+    write_manifest(manifest, [base] + [data_dir / n for n in ("train.jsonl", "val.jsonl", "stats.json")])
+
+    result = run_script("gpu_train/cache.sbatch", "tal", env=manifest_env(root, base, manifest))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "입력 확인 통과" in result.stdout and "건너뛴다" in result.stdout
+
+    (data_dir / "val.jsonl").write_text("변경\n", encoding="utf-8")
+    changed = run_script("gpu_train/cache.sbatch", "tal", env=manifest_env(root, base, manifest))
+    assert changed.returncode == 2 and "입력 확인 실패" in changed.stderr
+
+
 def test_cache_job_checks_manifest(tmp_path):
-    """매니페스트에 베이스와 기사 입력이 없으면 종료 코드 2 (지금 매니페스트에는 270M.pt가 없다)."""
+    """매니페스트에 베이스나 기사 입력이 없으면 종료 코드 2."""
     result = run_script("gpu_train/cache.sbatch", "tal",
-                        env={"SITE_ENV": str(tmp_path / "none.env"), "CACHE_LOG_ROOT": str(tmp_path)})
+                        env={"SITE_ENV": str(tmp_path / "none.env"), "CACHE_LOG_ROOT": str(tmp_path),
+                             "CACHE_BASE": "base_model/999M.pt"})
     assert result.returncode == 2
     assert "inputs.sha256에" in result.stderr
 

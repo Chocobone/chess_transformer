@@ -12,6 +12,7 @@
 #   CACHE_DEVICE            scripts/cache_base_q.py --device (기본: CUDA가 있으면 cuda)
 #   CACHE_DATA_ROOT         데이터 루트 (기본 data/processed. 테스트용)
 #   CACHE_LOG_ROOT          작업 기록(meta/)과 GPU 기록(logs/)을 둘 곳 (기본 runs/gpu. 테스트용)
+#   CACHE_MANIFEST          대조할 매니페스트 (기본 gpu_train/inputs.sha256. 테스트용)
 #   CACHE_SKIP_INPUT_CHECK  1이면 매니페스트 대조를 건너뛴다 (테스트 전용)
 set -uo pipefail
 
@@ -46,7 +47,9 @@ cache=$data_dir/base_q_$(basename "$base" .pt).npz
 if [ "${CACHE_SKIP_INPUT_CHECK:-0}" = 1 ]; then
   echo "입력 확인을 건너뛴다 (CACHE_SKIP_INPUT_CHECK=1, 테스트 전용)"
 else
-  lines=$(grep -E "  ($base|$data_dir/(train\.jsonl|val\.jsonl|stats\.json))\$" gpu_train/inputs.sha256)
+  # 해시 줄만 본다. 머리의 크기 주석 줄(# N bytes  경로)도 같은 경로로 끝나므로 빼야 한다
+  manifest=${CACHE_MANIFEST:-gpu_train/inputs.sha256}
+  lines=$(grep -E "^[0-9a-f]{64}  ($base|$data_dir/(train\.jsonl|val\.jsonl|stats\.json))\$" "$manifest")
   [ "$(echo "$lines" | grep -c .)" = 4 ] || { echo "inputs.sha256에 $base와 $data_dir 입력 3개가 모두 있어야 한다" >&2; exit 2; }
   echo "$lines" | sha256sum --quiet -c - || { echo "입력 확인 실패: fetch_inputs.sh를 다시 실행한다" >&2; exit 2; }
   echo "입력 확인 통과: $base, $data_dir/{train.jsonl,val.jsonl,stats.json}"

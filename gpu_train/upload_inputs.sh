@@ -29,7 +29,7 @@ if not api.repo_info(repo, repo_type="model").private:
     sys.exit(f"{repo}가 공개 저장소다. 비공개로 바꾸거나 다른 저장소를 쓴다")
 
 manifest = Path("gpu_train/inputs.sha256")
-files = [line.split(maxsplit=1)[1] for line in manifest.read_text().splitlines()
+files = [line.split(maxsplit=1)[1] for line in manifest.read_text(encoding="utf-8").splitlines()
          if line.strip() and not line.startswith("#")]
 # 저장소 안 경로는 항상 '/'로 쓴다 (Windows에서 str(Path)는 '\\'가 되어 다른 파일로 올라간다, Task #14)
 operations = [CommitOperationAdd(path_in_repo=path, path_or_fileobj=path) for path in [*files, manifest.as_posix()]]
@@ -53,11 +53,11 @@ while tag in existing:
 api.create_tag(repo, tag=tag, revision=revision, repo_type="model")
 
 path = Path("gpu_train/inputs.hf")
-text = path.read_text()
+text = path.read_text(encoding="utf-8")
 for key, value in (("HF_REPO", repo), ("HF_REVISION", revision), ("HF_TAG", tag)):
     text, count = re.subn(rf"^{key}=.*$", f"{key}={value}", text, flags=re.M)
     assert count == 1, key
-path.write_text(text, newline="\n")
+path.write_text(text, encoding="utf-8", newline="\n")
 print(f"== 완료: 리비전 {revision} (태그 {tag})")
 print("gpu_train/inputs.hf를 커밋한다. 서버에서는 git pull 뒤 bash gpu_train/fetch_inputs.sh")
 EOF

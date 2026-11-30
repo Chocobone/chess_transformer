@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as scratch:
     if not filecmp.cmp(remote, manifest, shallow=False):
         sys.exit(f"{revision}의 {manifest}가 git의 {manifest}와 다르다. 입력과 매니페스트를 같은 커밋으로 맞춘다")
 
-files = [line.split(maxsplit=1)[1] for line in Path(manifest).read_text().splitlines()
+files = [line.split(maxsplit=1)[1] for line in Path(manifest).read_text(encoding="utf-8").splitlines()
          if line.strip() and not line.startswith("#")]
 snapshot_download(repo, revision=revision, repo_type="model", allow_patterns=files, local_dir=".")
 print(f"받기 끝: {len(files)}개")

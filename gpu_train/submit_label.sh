@@ -3,8 +3,10 @@
 # 사용: bash gpu_train/submit_label.sh pilot
 #       LABEL_DEPTH=10 bash gpu_train/submit_label.sh label tal karpov smyslov   (기사마다 작업 하나)
 #       SBATCH_DRY_RUN=1 bash gpu_train/submit_label.sh pilot   (제출하지 않고 sbatch 명령만 출력)
+# 주의: 이 서버는 GPU를 요청하지 않는 작업을 CPU 1개로 제한한다 (기본 16개는 거부된다). GPU를 쓰지 않는 작업이므로
+#       GPU를 요청해 제한을 피하지 않는다. 라벨링은 로컬에서 label.sbatch를 직접 실행한다 (gpu_train/README.md 9절)
 # 환경변수: LABEL_CPUS (기본 16, Stockfish 프로세스 수), LABEL_MEM (기본 16G),
-#           LABEL_GRES (파티션이 GPU 요청을 요구하면 gpu:1 등), LABEL_TIME (없으면 site.env의 SBATCH_TIME),
+#           LABEL_GRES (관리자가 허용한 경우에만), LABEL_TIME (없으면 site.env의 SBATCH_TIME),
 #           LABEL_DEPTH (label에서 필수)
 set -euo pipefail
 cd "$(dirname "$0")/.."

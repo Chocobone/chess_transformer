@@ -501,6 +501,19 @@ tail -f runs/gpu/logs/quality_<작업ID>.out
 tar -czf runs/gpu/collect/quality_$(date +%Y%m%d_%H%M%S).tar.gz runs/gpu/quality runs/gpu/logs/quality_*.out
 ```
 
+### 스타일 특성 라벨링 (`label.sbatch`, Task #16)
+
+Stockfish로 합법수 전체의 특성을 계산한다. GPU를 쓰지 않는다. **이 서버는 GPU를 요청하지 않는 작업을 CPU 1개로 제한하므로** 라벨링은 로컬에서 실행한다. GPU를 요청해 제한을 피하지 않는다. 서버에서 CPU를 여러 개 쓰려면 먼저 관리자에게 허용을 받는다 (`submit_label.sh`).
+
+```bash
+# 로컬 컨테이너, 저장소 루트
+bash gpu_train/label.sbatch pilot
+LABEL_DEPTH=<확정한 깊이> bash gpu_train/label.sbatch label tal
+```
+
+- 조각(1,000국면)마다 저장한다. 끊기면 같은 명령으로 이어서 하고, 다 만들면 `data/processed/{기사}/features.npz`로 합친다
+- 프로세스 수는 `LABEL_WORKERS`로 정한다 (기본: CPU 수)
+
 ## 10. 문제 해결
 
 | 증상 | 원인과 조치 |

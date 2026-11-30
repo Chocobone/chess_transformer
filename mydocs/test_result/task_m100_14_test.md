@@ -100,6 +100,8 @@ python -u -m src.train.train --player tal --out runs/gpu/smoke_270M --base base_
 
 개발 컨테이너 (CPU, `test_play_server.py` 제외): 310 passed, 8 skipped. 건너뛴 이유는 `runs/{기사}_136M` 설정 없음 3개, Stockfish 없음 5개다. `upload_inputs.sh`의 인코딩 수정 한 곳이 빠진 상태에서 돌렸다. `upload_inputs.sh`·`fetch_inputs.sh`를 실행하는 테스트는 없고, 이 수정은 Windows 사본 시험(HF 호출을 가짜로 바꿈)으로 확인했다.
 
+최종 코드로 다시 돌린 결과 (11-30, 개발 컨테이너, CPU, 본 작업 사본의 `runs/` 읽기 전용 마운트, `fastapi`·`uvicorn`·`httpx` 일회용 설치): **333 passed**, 0 failed, 0 skipped.
+
 ## 7. 짚어 둘 점
 
 1. 구현 계획서 해석 3의 메모리 추정(약 4.2 GiB)과 "부족하면 한도를 32로 낮춘다"는 맞지 않았다 (단계5 보고서).

@@ -220,6 +220,55 @@ def test_label_resume_and_merge(small_data, sf, capsys):
 
 
 @needs_stockfish
+def test_label_searches_each_fen_once(small_data, sf, monkeypatch):
+    """같은 FEN이 조각 안, 조각 사이, split 사이에서 겹쳐도 한 번만 계산하고, 이어서 돌려도 값이 같다."""
+    root, fens = small_data
+    a, b, c = fens[0], fens[1], fens[2]
+    parts = {"train": [a, a, b, a, c], "val": [b, c]}  # SHARD = 2
+    for split, part in parts.items():
+        with open(root / "tal" / f"{split}.jsonl", "w", encoding="utf-8") as f:
+            f.writelines(json.dumps({"fen": fen}) + "\n" for fen in part)
+
+    asked = []
+
+    class Pool:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def imap(self, function, tasks, chunksize=1):
+            for task in tasks:
+                asked.append(task[0])
+                yield np.column_stack([complexity.position_complexity(sf, task[0], task[1]),
+                                       position_features(task[0])]).astype(np.float32)
+
+    monkeypatch.setattr(lf, "make_pool", lambda workers: Pool())
+    out = root / "shards"
+    lf.label("tal", 4, 1, out)
+    assert asked == [a, b, c]
+    for split, part in parts.items():
+        for number, first in enumerate(range(0, len(part), 2)):
+            with np.load(out / "tal" / f"{split}_{number:04d}.npz") as shard:
+                for fen, rows in zip(part[first:first + 2], np.split(shard["f"], shard["offsets"][1:-1])):
+                    expected = np.column_stack([complexity.position_complexity(sf, fen, 4), position_features(fen)])
+                    assert np.array_equal(rows, expected.astype(np.float32))
+
+    # 이어서 할 때는 앞 조각에서 이미 구한 값을 쓴다
+    targets = [out / "tal" / name for name in ("train_0002.npz", "val_0000.npz")]  # val은 앞 조각의 b, c를 쓴다
+    before = [dict(np.load(target)) for target in targets]
+    for target in targets:
+        target.unlink()
+    asked.clear()
+    lf.label("tal", 4, 1, out)
+    assert asked == [c]
+    for target, arrays in zip(targets, before):
+        with np.load(target) as shard:
+            assert all(np.array_equal(shard[name], array) for name, array in arrays.items())
+
+
+@needs_stockfish
 def test_label_refuses_other_settings(small_data):
     root, _ = small_data
     lf.label("tal", 4, 1, root / "shards")

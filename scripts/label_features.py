@@ -119,22 +119,27 @@ def label(player: str, depth: int, workers: int, out: Path, limit: int | None = 
     """조각을 만든다. limit은 시험용으로 split마다 앞의 국면만 쓴다."""
     folder = out / player
     check_config(folder, {**label_config(player, depth), "limit": limit})
+    known: dict[str, np.ndarray] = {}  # FEN이 완전히 같은 국면은 한 번만 탐색한다 (같은 입력이면 같은 값이다)
     with make_pool(workers) as pool:
         for split in SPLITS:
             fens = read_fens(player, split)[:limit]
             for number, first in enumerate(range(0, len(fens), SHARD)):
                 path = folder / f"{split}_{number:04d}.npz"
-                if path.exists():
-                    continue
                 part = fens[first:first + SHARD]
+                if path.exists():
+                    with np.load(path) as shard:
+                        known.update(zip(part, np.split(shard["f"], shard["offsets"][1:-1])))
+                    continue
                 start = time.time()
-                rows = list(pool.imap(position_rows, [(fen, depth) for fen in part], chunksize=4))
+                todo = [fen for fen in dict.fromkeys(part) if fen not in known]
+                known.update(zip(todo, pool.imap(position_rows, [(fen, depth) for fen in todo], chunksize=4)))
+                rows = [known[fen] for fen in part]
                 offsets = np.concatenate([[0], np.cumsum([len(row) for row in rows])])
                 actions = np.concatenate([actions_of(fen) for fen in part])
                 save_atomic(path, offsets=offsets, actions=actions.astype(np.int16), f=np.concatenate(rows))
                 seconds = time.time() - start
-                print(f"{player} {split} 조각 {number} ({len(part)}국면, {offsets[-1]}수, {seconds:.0f}초, "
-                      f"{1000 * seconds / offsets[-1]:.2f} ms/수)", flush=True)
+                print(f"{player} {split} 조각 {number} ({len(part)}국면 중 새 국면 {len(todo)}, {offsets[-1]}수, "
+                      f"{seconds:.0f}초)", flush=True)
 
 
 def merge(player: str, out: Path, target: Path | None = None, base_cache: Path | None = None) -> Path:

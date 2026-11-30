@@ -13,6 +13,7 @@ upload_inputs.sh ─→ Hugging Face (비공개)
                                     fetch_inputs.sh (받기, check_inputs.sh)
                                     submit.sh smoke  ─────────────→      train.sbatch smoke
                                     submit.sh R1 / R2 / R8  ──────→      train.sbatch R1 …
+                                    submit_cache.sh tal … ────────→      cache.sbatch (270M q 캐시)
                                     collect.sh R1
                                     submit_eval.sh runs/gpu/R1 … ─→      eval.sbatch (재평가)
                                     submit_dump.sh runs/gpu/R1 … ─→      dump.sbatch (모델 출력 덤프)
@@ -24,14 +25,15 @@ mydocs/test_result/에 정리
 
 | 파일 | 하는 일 |
 |---|---|
-| `runs.py` | 학습 ID(R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke)별 설정. `python -m gpu_train.runs list`로 목록을 본다 |
-| `inputs.sha256`, `check_inputs.sh` | 입력 13개의 SHA-256과 확인 스크립트 |
+| `runs.py` | 학습 ID(R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke, 270M용 R1_270M·R2_270M·R8_270M·smoke_270M)별 설정. `python -m gpu_train.runs list`로 목록을 본다 |
+| `inputs.sha256`, `check_inputs.sh` | 입력 17개의 SHA-256과 확인 스크립트 (136M 13개 + 270M 4개) |
 | `make_manifest.sh` | `inputs.sha256`을 다시 만든다 (입력을 바꿨을 때만, 로컬에서) |
 | `inputs.hf` | 입력을 받을 Hugging Face 저장소 ID와 고정 커밋 해시 |
 | `upload_inputs.sh` | 로컬에서 입력을 Hugging Face 비공개 저장소에 올리고 `inputs.hf`를 채운다 |
 | `fetch_inputs.sh` | 서버에서 `inputs.hf`의 리비전을 받고 `check_inputs.sh`로 확인한다 |
 | `environment.yml`, `setup_env.sh` | conda 환경 (Python 3.13). torch와 `requirements.txt`는 pip로 설치한다 |
 | `site.env.example` | 서버마다 다른 값의 빈칸. `site.env`로 복사해 채운다 (git 제외) |
+| `submit_cache.sh`, `cache.sbatch`, `check_cache.py` | 기사별 270M 베이스 q 캐시 생성과 검증 (7.1절) |
 | `submit.sh` | 학습 하나를 sbatch로 제출한다 |
 | `train.sbatch` | 작업 본문: 입력 확인, 기록, 학습, 재시도, 다음 작업 이어서 제출 |
 | `collect.sh` | 결과를 tar.gz 하나로 묶는다 |
@@ -118,7 +120,7 @@ bash gpu_train/setup_env.sh
 
 ## 5. 입력 받기
 
-베이스 가중치와 전처리 데이터·q 캐시는 git에 없다. 13개 파일, 660,418,156 bytes(약 630 MiB)다. 목록과 SHA-256은 `gpu_train/inputs.sha256`에 있다.
+베이스 가중치와 전처리 데이터·q 캐시는 git에 없다. 17개 파일, 1,799,659,685 bytes(약 1.7 GiB)다 (136M용 13개 660,418,156 bytes + `270M.pt`와 270M q 캐시 3개). 목록과 SHA-256은 `gpu_train/inputs.sha256`에 있다.
 
 ### Hugging Face에서 받기 (기본)
 
@@ -146,7 +148,7 @@ bash gpu_train/fetch_inputs.sh
 
 1. `inputs.hf`의 리비전에서 `inputs.sha256`을 먼저 받아 git의 `inputs.sha256`과 비교한다. 다르면 멈춘다
 2. 매니페스트에 적힌 파일만 저장소 루트의 같은 경로로 받는다. 이미 받은 같은 파일은 다시 받지 않는다
-3. `check_inputs.sh`를 돌린다. 끝에 `입력 확인 통과: 13개`가 나와야 한다
+3. `check_inputs.sh`를 돌린다. 끝에 `입력 확인 통과: 17개`가 나와야 한다
 
 - 받는 중 생기는 `.cache/huggingface/`(저장소 루트)는 git 제외다. 다음 받기에서 같은 파일인지 판단하는 데 쓰이므로 지우지 않는다.
 - **입력이 갱신되면**: 로컬에서 새로 올리고 `inputs.hf`를 커밋한다 (11절, 처음 올리기도 같다). 서버에서는 학습이 돌고 있지 않을 때 `git pull` 후 `fetch_inputs.sh`를 다시 실행한다.
@@ -158,8 +160,8 @@ bash gpu_train/fetch_inputs.sh
 ```bash
 # -R은 상대 경로를 그대로 유지한다
 rsync -avR --progress \
-  base_model/136M.pt \
-  data/processed/{tal,karpov,smyslov}/{train.jsonl,val.jsonl,stats.json,base_q_136M.npz} \
+  base_model/{136M,270M}.pt \
+  data/processed/{tal,karpov,smyslov}/{train.jsonl,val.jsonl,stats.json,base_q_136M.npz,base_q_270M.npz} \
   사용자@서버:/서버의/저장소/경로/
 ```
 
@@ -168,7 +170,7 @@ rsync가 없으면 같은 상대 경로로 `scp`한다. 옮긴 뒤 서버에서 
 ### 확인
 
 ```bash
-bash gpu_train/check_inputs.sh      # "입력 확인 통과: 13개"가 나와야 한다
+bash gpu_train/check_inputs.sh      # "입력 확인 통과: 17개"가 나와야 한다
 ```
 
 하나라도 다르거나 없으면 그 파일 이름이 나오고 종료 코드 1로 끝난다. `fetch_inputs.sh`를 다시 실행하거나 그 파일을 다시 옮긴다. `train.sbatch`도 학습 전에 이 확인을 하고, 실패하면 종료 코드 2로 끝난다.
@@ -187,7 +189,7 @@ cat runs/gpu/logs/smoke_*.out         # 끝나면
 
 | 항목 | 어디서 | 기대 |
 |---|---|---|
-| 입력 확인 | 작업 출력 첫 줄 | `입력 확인 통과: 13개` |
+| 입력 확인 | 작업 출력 첫 줄 | `입력 확인 통과: 17개` |
 | GPU | `runs/gpu/meta/smoke_*.txt`의 `GPU:`, `torch:` 줄 | GPU 이름이 나오고 `GPU 보임 True` |
 | 완료 | 작업 출력 끝, `runs/gpu/smoke/DONE` | `smoke 완료 (시도 1회, step 50)` |
 | 다음 작업 | 작업 출력, `sacct --name=smoke` | `다음 작업 … 예약` 뒤 `다음 작업 … 취소`. sacct에 두 번째 작업이 `CANCELLED`로 남는다 |
@@ -236,6 +238,23 @@ bash gpu_train/submit.sh R1s0         # seed 0 대조군. R2s0, R8s0도 같은 �
 - 학습 도중 오류(예: 원인 불명 CUDA 오류)가 나면 같은 작업 안에서 20초 뒤 체크포인트에서 다시 시작한다. 최대 10회까지 시도하고, 체크포인트가 전진하지 않은 채 연속 3회 실패하면 멈춘다. 멈출 때는 예약한 다음 작업도 취소한다.
 - `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`는 `train.sbatch`가 붙인다 (학습 결과는 바꾸지 않는다, 학습 가이드 6절).
 - 같은 이름의 작업이 이미 대기 중이거나 실행 중이면 `submit.sh`가 제출하지 않는다.
+
+## 7.1 270M 베이스 (Task #14, #15)
+
+270M 어댑터 학습의 준비는 #14, 본 학습은 #15에서 한다. 설정은 136M의 R1·R2·R8과 `--base base_model/270M.pt`, `--max-moves-per-forward 48`만 다르다.
+
+```bash
+bash gpu_train/submit.sh smoke_270M   # 50 갱신. 먼저 돌린다
+bash gpu_train/submit.sh R8_270M      # 본 학습 (#15). 카르포프부터 돌려 메모리를 확인한다
+```
+
+- **노드를 고정한다.** `site.env`의 `SBATCH_EXTRA=--nodelist=moana-u1`(RTX A2000). `submit.sh`는 이 값을 `site.env`에서 읽는다.
+- **메모리** (smoke 실측, A2000 6,138 MiB): `max_memory_gib` 5.22, GPU 전체 5,722 MiB. 본 학습은 이보다 크다.
+  - 한 국면의 합법수는 쪼개지 않으므로, 한도보다 합법수가 많은 국면은 혼자 한 묶음이 된다. **한도를 48보다 낮춰도 최대 메모리는 줄지 않는다.** 세 학습의 최대 묶음은 한도 48과 32에서 모두 66·66·68개(R1·R2·R8)다.
+  - R8_270M은 1,110번째 갱신에서 68개 묶음이 나온다. GPU 전체는 약 5.8~6.0 GiB로 외삽했고, A2000은 5.99 GiB라 **들어간다고 보장할 수 없다**. R8_270M의 실측이 확인한다.
+  - 메모리 부족이 나면 같은 갱신에서 되풀이될 수 있다 (10절). 폴더를 지우지 말고 로그를 남긴다.
+- **시간 추정** (A2000, smoke 처리량과 136M 평가 횟수 기준): R1 약 17시간, R2 약 20시간, R8 약 22시간. 136M 실측(7.9·9.3·10.1시간)의 약 2.1~2.2배다.
+- **q 캐시**: `bash gpu_train/submit_cache.sh tal karpov smyslov`. 기사마다 작업 하나, A2000에서 8.2~9.3시간이다. 검증을 통과한 캐시가 이미 있으면 건너뛴다. 지금 리비전에는 캐시 3개가 들어 있어 다시 만들 필요가 없다.
 
 ## 8. 상태 확인과 취소
 
@@ -500,6 +519,8 @@ tar -czf runs/gpu/collect/quality_$(date +%Y%m%d_%H%M%S).tar.gz runs/gpu/quality
 | `다음 작업 예약 실패` | 이 서버가 작업 안에서의 제출을 막았을 수 있다. 작업 출력의 sbatch 오류를 본다. 막혀 있으면 `SBATCH_TIME`을 학습 1회보다 길게 잡거나, 끊길 때마다 `submit.sh`로 다시 제출한다 |
 | `앞 작업 동안 체크포인트가 전진하지 않았다` | 앞 작업이 체크포인트를 남기기 전에 끝났다. 앞 작업의 출력과 기록에서 이유를 찾는다. 예: 시작 직후 오류, `SBATCH_TIME`이 너무 짧음. 고친 뒤 다시 제출한다 |
 | `CUDA out of memory` | 로컬 12GB에서는 GPU 전체 최대가 약 6.3 GiB였다. 이보다 작은 GPU면 `runs.py`의 그 학습 `extra`에 `--max-moves-per-forward`를 낮춰 넣는다. 주의할 점이 셋 있다. ① 처음 값과 다르면 재개가 거부된다. 출력 폴더를 비우고 새로 시작한다. ② 테스트 `test_matches_existing_adapter_config`가 기존 어댑터 설정과 달라졌다고 실패한다. 이유를 결과 기록에 적고 테스트를 고친다. ③ 바꾼 값은 결과 기록에도 적는다 |
+| `CUDA out of memory` (270M) | 최대 묶음은 국면 하나의 합법수로 정해져 한도를 낮춰도 줄지 않는다 (7.1절). 재시도도 같은 갱신에서 실패할 수 있다. `gpu_{ID}.log`와 작업 출력을 남기고 대책(#15)을 정한다 |
+| 로컬 Windows에서 `upload_inputs.sh` 실패: `conda activate` 오류, `FileNotFoundError`(SSL), `UnicodeDecodeError`(cp949) | 11절 끝의 설명을 본다 |
 | `체크포인트의 설정이 지금 인자와 다르다` | 학습 도중 `runs.py`나 코드가 바뀌었다. 바꾸기 전 커밋으로 돌아가거나, 폴더를 비우고 새로 시작한다 |
 | `수정 전 데이터 순서 방식의 체크포인트다` | Task #5 전 코드가 남긴 체크포인트다. `runs/gpu/`에서는 나오지 않아야 한다. 폴더를 비우고 새로 시작한다 |
 | `CUDA error: … unspecified launch failure` 등 학습 도중 오류 | 자동으로 다시 시도한다 (7절). 되풀이되면 작업 출력의 오류 전문을 결과 기록에 남긴다 |
@@ -522,3 +543,13 @@ tar -czf runs/gpu/collect/quality_$(date +%Y%m%d_%H%M%S).tar.gz runs/gpu/quality
   4. `inputs.sha256`과 `inputs.hf`를 함께 커밋하고 `devel`에 올린다
   5. 5절 직접 전송의 rsync 목록도 고친다
   6. 서버에서 학습이 돌고 있지 않을 때 `git pull` 후 `fetch_inputs.sh`
+- **로컬 Windows(Git Bash)에서 올릴 때** (Task #14에서 확인):
+
+  ```bash
+  source /c/ProgramData/miniconda3/etc/profile.d/conda.sh   # conda init bash를 하지 않은 Git Bash
+  conda activate hf-tools
+  export SSL_CERT_FILE="C:/Users/<사용자>/.conda/envs/hf-tools/Library/ssl/cacert.pem"   # 활성화가 없는 경로로 설정한다. 반드시 활성화 뒤에
+  bash gpu_train/upload_inputs.sh 저장소ID
+  ```
+
+  `UnicodeDecodeError: 'cp949'`는 스크립트가 파일 인코딩을 지정하지 않아 생기던 것으로 2026-11-30에 고쳤다. 옛 코드라면 `export PYTHONUTF8=1`을 붙인다

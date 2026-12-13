@@ -411,3 +411,302 @@ def test_resume_rejects_other_settings_and_overwrite(workspace, tmp_path, monkey
     # 결과에 영향이 없는 인자는 달라도 된다
     train(resume_args(base, data_dir, out, "--resume", "--log-every", "2"))
     assert torch.load(out / "checkpoint.pt", weights_only=True)["step"] == 16
+
+
+# --- 스타일 항 (Task #16 단계 5) ---
+
+from src.data.dataset import StyleInputs  # noqa: E402
+from src.style.features import FEATURES  # noqa: E402
+from src.train.train import chunk_loss, sha256, style_inputs  # noqa: E402
+
+# 스타일 항 이전 학습(runs/tal_136M/config.json)의 설정 키. alpha = 0이면 그대로여야 기존 체크포인트를 잇는다
+CONFIG_KEYS_BEFORE_STYLE = {
+    "alpha", "amp", "base", "base_config", "batch_positions", "checkpoint_every", "data_dir", "device", "epochs",
+    "eval_amp", "eval_every", "eval_max_moves", "eval_positions", "gamma", "grad_clip", "lam", "log_every",
+    "lora_alpha", "lora_dropout", "lora_targets", "lr", "max_moves_per_forward", "max_steps", "no_amp",
+    "num_workers", "out", "player", "rank", "resume", "seed", "tau", "temperature", "total_steps",
+    "train_positions", "trainable_parameters", "val_positions", "warmup_steps", "weight_decay",
+}
+MU, SIGMA = [0.05, -1.7, 0.08, 0.09], [0.07, 2.5, 0.67, 0.46]
+W_TAL = [0.2, 0.9, 0.35, 0.1]
+
+
+def write_features(data_dir, base, seed=0, **config):
+    """q 캐시와 수 순서가 같은 무작위 특성 캐시 (train·val)."""
+    rng = np.random.default_rng(seed)
+    arrays = {}
+    with np.load(cache_path(data_dir, base)) as cache:
+        for split in ("train", "val"):
+            offsets, actions = cache[f"{split}_offsets"], cache[f"{split}_actions"]
+            f = np.column_stack([rng.uniform(0, 0.3, len(actions)), rng.integers(-9, 3, len(actions)),
+                                 rng.integers(-2, 3, len(actions)), rng.integers(0, 4, len(actions))])
+            arrays |= {f"{split}_offsets": offsets, f"{split}_actions": actions.astype(np.int16),
+                       f"{split}_f": f.astype(np.float32)}
+    label = {"player": "tal", "features": list(FEATURES), "limit": None, **config}
+    np.savez(data_dir / "features.npz", **arrays, config=np.array(json.dumps(label)))
+
+
+def write_style_dir(style_dir, data_dir, player="tal", w=W_TAL):
+    style_dir.mkdir(parents=True, exist_ok=True)
+    norm_path = style_dir / "norm.json"
+    norm_path.write_text(json.dumps({"features": list(FEATURES), "mu": MU, "sigma": SIGMA}), encoding="utf-8")
+    fingerprint = {"player": player, "features": list(FEATURES), "w": w,
+                   "sha256": {"features": sha256(data_dir / "features.npz"), "norm": sha256(norm_path)}}
+    (style_dir / f"w_{player}.json").write_text(json.dumps(fingerprint), encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def style_workspace(workspace, tmp_path_factory):
+    """workspace의 데이터에 특성 캐시를 더한 폴더와 style 폴더."""
+    import shutil
+
+    root, data_dir, base = workspace
+    style_root = tmp_path_factory.mktemp("style")
+    style_data = style_root / "data"
+    shutil.copytree(data_dir, style_data)
+    write_features(style_data, base)
+    write_style_dir(style_root / "style", style_data)
+    return style_root, style_data, base, style_root / "style"
+
+
+@pytest.fixture
+def use_style_dir(style_workspace, monkeypatch):
+    monkeypatch.setattr("src.train.train.STYLE_DIR", style_workspace[3])
+    return style_workspace
+
+
+def style_batch(style_workspace, count=24) -> Batch:
+    _, data_dir, base, style_dir = style_workspace
+    dataset = PositionDataset(data_dir, "train", base, StyleInputs(data_dir / "features.npz", style_dir / "norm.json"))
+    return collate_fn([dataset[i] for i in range(count)])
+
+
+def test_dataset_returns_normalized_features_in_move_order(style_workspace):
+    _, data_dir, base, style_dir = style_workspace
+    batch = style_batch(style_workspace, count=10)
+    with np.load(data_dir / "features.npz") as cache:
+        raw = cache["train_f"][:batch.num_moves]
+        assert np.array_equal(cache["train_actions"][:batch.num_moves], batch.tokens[:, -2].numpy())
+    assert batch.features.dtype == torch.float32 and batch.features.shape == (batch.num_moves, len(FEATURES))
+    assert np.allclose(batch.features.numpy(), (raw - np.array(MU)) / np.array(SIGMA), atol=1e-5)
+    # 특성이 없는 데이터셋은 지금과 같은 4항목이고 Batch.features는 None이다
+    plain = load_batch(data_dir, base, count=10)
+    assert plain.features is None and plain.to("cpu").features is None
+    assert len(PositionDataset(data_dir, "train", base)[0]) == 4
+    for name in ("tokens", "owner", "q_base", "target_idx"):
+        assert torch.equal(getattr(plain, name), getattr(batch, name))
+
+
+@pytest.mark.parametrize("max_moves", [1, 50, 10_000])
+def test_split_by_moves_carries_features(style_workspace, max_moves):
+    batch = style_batch(style_workspace)
+    chunks = split_by_moves(batch, max_moves)
+    assert torch.equal(torch.cat([chunk.features for chunk in chunks]), batch.features)
+    assert all(len(chunk.features) == chunk.num_moves for chunk in chunks)
+    assert torch.equal(chunks[0].to("cpu").features, chunks[0].features)
+
+
+def test_dataset_rejects_features_that_do_not_match_cache(style_workspace, tmp_path):
+    import shutil
+
+    _, data_dir, base, style_dir = style_workspace
+    shutil.copytree(data_dir, tmp_path / "data")
+    path = tmp_path / "data" / "features.npz"
+    style = StyleInputs(path, style_dir / "norm.json")
+    with np.load(path) as cache:
+        arrays = {key: cache[key] for key in cache.files}
+    swapped = {**arrays, "train_actions": arrays["train_actions"].copy()}
+    swapped["train_actions"][[0, 1]] = swapped["train_actions"][[1, 0]]
+    np.savez(path, **swapped)
+    with pytest.raises(ValueError, match="순서"):
+        PositionDataset(tmp_path / "data", "train", base, style)
+    write_features(tmp_path / "data", base, limit=5)
+    with pytest.raises(ValueError, match="전체 국면"):
+        PositionDataset(tmp_path / "data", "train", base, style)
+    path.unlink()
+    with pytest.raises(FileNotFoundError, match="특성 캐시"):
+        PositionDataset(tmp_path / "data", "train", base, style)
+
+
+def test_pad_by_owner_keeps_feature_columns():
+    from src.train.policy import pad_by_owner
+
+    values = torch.arange(10.0).reshape(5, 2)
+    padded, mask = pad_by_owner(values, torch.tensor([0, 0, 1, 1, 1]))
+    assert padded.shape == (2, 3, 2) and mask.shape == (2, 3)
+    assert padded[0, :2].tolist() == [[0, 1], [2, 3]] and padded[0, 2].tolist() == [0, 0]
+    assert padded[1].tolist() == [[4, 5], [6, 7], [8, 9]]
+
+
+def test_alpha_zero_gives_same_loss_and_gradient_with_or_without_features(style_workspace):
+    _, data_dir, base, _ = style_workspace
+    with_features = style_batch(style_workspace)
+    without = load_batch(data_dir, base, count=24)
+    results = []
+    model, parameters = lora_model(base)  # LoRA A의 초기값이 전역 난수를 쓰므로 모델 하나로 비교한다
+    for batch, objective in ((without, Objective()), (with_features, Objective(w_p=tuple(W_TAL)))):
+        model.zero_grad()
+        totals = accumulate_gradients(model, batch, objective, max_moves=64)
+        results.append((totals, [parameter.grad.clone() for parameter in parameters]))
+    assert results[0][0] == results[1][0] and results[0][0]["style"] == 0
+    assert all(torch.equal(a, b) for a, b in zip(results[0][1], results[1][1]))
+
+
+def test_style_loss_matches_hand_calculation(style_workspace):
+    batch = style_batch(style_workspace, count=8)
+    q = torch.rand(batch.num_moves) * 0.2 + 0.4
+    objective = Objective(temperature=0.02, tau=0.02, lam=1.0, alpha=0.7, w_p=tuple(W_TAL))
+    loss, parts = chunk_loss(q, batch, objective)
+
+    owner, f = batch.owner.numpy(), batch.features.double().numpy()
+    z = q.double().numpy() / 0.02
+    expected = []
+    for i in range(batch.num_positions):
+        rows = owner == i
+        p = np.exp(z[rows] - z[rows].max())
+        p /= p.sum()
+        expected.append(-(p * (f[rows] @ np.array(W_TAL))).sum())
+    assert parts["style"].item() == pytest.approx(np.mean(expected), rel=1e-5, abs=1e-6)
+    total = parts["imitation"] + 0.7 * parts["style"] + parts["strength"]
+    assert loss.item() == pytest.approx(total.item(), rel=1e-6)
+
+
+def test_alpha_without_features_or_w_is_an_error(style_workspace):
+    _, data_dir, base, _ = style_workspace
+    q = torch.rand(load_batch(data_dir, base, count=4).num_moves)
+    with pytest.raises(ValueError, match="w_p"):
+        chunk_loss(q, load_batch(data_dir, base, count=4), Objective(alpha=0.5, w_p=tuple(W_TAL)))
+    with pytest.raises(ValueError, match="w_p"):
+        chunk_loss(q, style_batch(style_workspace, count=4), Objective(alpha=0.5))
+
+
+@pytest.mark.parametrize("alpha", [0.5, -2.0])
+def test_accumulated_gradient_with_style_equals_single_pass(style_workspace, alpha):
+    _, _, base, _ = style_workspace
+    batch = style_batch(style_workspace)
+    objective = Objective(temperature=0.02, tau=0.0, lam=1.0, alpha=alpha, w_p=tuple(W_TAL))
+    model, parameters = lora_model(base)
+    single = accumulate_gradients(model, batch, objective, max_moves=10_000)
+    expected = [parameter.grad.clone() for parameter in parameters]
+    assert single["style"] != 0
+    for max_moves in (1, 64):
+        model.zero_grad()
+        totals = accumulate_gradients(model, batch, objective, max_moves=max_moves)
+        for parameter, grad in zip(parameters, expected):
+            scale = grad.abs().max().item() + 1e-12
+            assert torch.allclose(parameter.grad, grad, atol=1e-4 * scale, rtol=1e-4)
+        for name, value in single.items():
+            assert totals[name] == pytest.approx(value, rel=1e-4, abs=1e-6)
+
+
+def test_alpha_zero_needs_no_style_files_and_keeps_config_keys(workspace, tmp_path, monkeypatch):
+    root, data_dir, base = workspace
+    monkeypatch.setattr("src.train.train.STYLE_DIR", tmp_path / "없는 폴더")
+    assert not (data_dir / "features.npz").exists()
+    out = tmp_path / "run"
+    train(resume_args(base, data_dir, out, "--max-steps", "2"))
+    config = json.loads((out / "config.json").read_text(encoding="utf-8"))
+    assert set(config) == CONFIG_KEYS_BEFORE_STYLE
+    assert set(torch.load(out / "checkpoint.pt", weights_only=True)["config"]) == CONFIG_KEYS_BEFORE_STYLE
+
+
+def test_style_inputs_checks_files(style_workspace, tmp_path):
+    import shutil
+
+    _, data_dir, base, style_dir = style_workspace
+    inputs, w_p, hashes = style_inputs("tal", data_dir, style_dir)
+    assert w_p == tuple(W_TAL) and inputs.features == data_dir / "features.npz"
+    assert hashes["features"] == sha256(data_dir / "features.npz") and len(hashes["w"]) == 64
+
+    copy = tmp_path / "style"
+    shutil.copytree(style_dir, copy)
+    with pytest.raises(FileNotFoundError, match="w_karpov"):
+        style_inputs("karpov", data_dir, copy)
+    (copy / "w_karpov.json").write_text((copy / "w_tal.json").read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(ValueError, match="karpov"):
+        style_inputs("karpov", data_dir, copy)
+    # norm.json이 w를 추정할 때와 다르다
+    (copy / "norm.json").write_text(json.dumps({"features": list(FEATURES), "mu": MU, "sigma": [1, 1, 1, 1]}))
+    with pytest.raises(ValueError, match="SHA-256"):
+        style_inputs("tal", data_dir, copy)
+    (copy / "norm.json").unlink()
+    with pytest.raises(FileNotFoundError, match="norm.json"):
+        style_inputs("tal", data_dir, copy)
+
+
+def test_alpha_without_style_files_fails_before_start(workspace, tmp_path, monkeypatch):
+    root, data_dir, base = workspace
+    monkeypatch.setattr("src.train.train.STYLE_DIR", tmp_path / "style")
+    out = tmp_path / "run"
+    with pytest.raises(FileNotFoundError, match="features.npz"):
+        train(resume_args(base, data_dir, out, "--alpha", "0.5"))
+    assert not out.exists()
+
+
+@pytest.fixture(scope="module")
+def style_uninterrupted(style_workspace):
+    style_root, data_dir, base, style_dir = style_workspace
+    out = style_root / "style_reference"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("src.train.train.STYLE_DIR", style_dir)
+        train(resume_args(base, data_dir, out, "--alpha", "0.5"))
+    return out
+
+
+def test_alpha_training_smoke(style_uninterrupted, uninterrupted):
+    """CPU 16갱신: 스타일 항이 로그에 남고, 설정에 지문과 파일 해시가 들어가며, α = 0과 결과가 다르다."""
+    records = run_records(style_uninterrupted)
+    styles = [r["style"] for r in records if r["type"] == "train"]
+    assert len(styles) == 16 and all(math.isfinite(s) and s != 0 for s in styles)
+    config = json.loads((style_uninterrupted / "config.json").read_text(encoding="utf-8"))
+    assert set(config) == CONFIG_KEYS_BEFORE_STYLE | {"style_sha256", "w_p"}
+    assert config["w_p"] == W_TAL and set(config["style_sha256"]) == {"features", "norm", "w"}
+    reference = torch.load(uninterrupted / "adapter.pt", weights_only=True)["state_dict"]
+    styled = torch.load(style_uninterrupted / "adapter.pt", weights_only=True)["state_dict"]
+    assert any(not torch.equal(reference[key], styled[key]) for key in reference)
+
+
+@pytest.mark.parametrize("crashes", [[6], [9, 14]])
+def test_alpha_resume_matches_uninterrupted(style_workspace, style_uninterrupted, tmp_path, monkeypatch, crashes):
+    _, data_dir, base, style_dir = style_workspace
+    out = tmp_path / "run"
+    # resume_after_crashes가 monkeypatch.undo()를 부르므로 style 폴더는 따로 바꿔 둔다
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("src.train.train.STYLE_DIR", style_dir)
+        resume_after_crashes(base, data_dir, out, monkeypatch, crashes, "--alpha", "0.5")
+    assert run_records(out) == run_records(style_uninterrupted)
+    assert_same_adapter(style_uninterrupted, out)
+
+
+def test_alpha_resume_rejects_changed_style_files(use_style_dir, tmp_path, monkeypatch):
+    import shutil
+
+    _, data_dir, base, style_dir = use_style_dir
+    copy = tmp_path / "style"
+    shutil.copytree(style_dir, copy)
+    monkeypatch.setattr("src.train.train.STYLE_DIR", copy)
+    out = tmp_path / "run"
+    crash_at_update(monkeypatch, 5)
+    with pytest.raises(RuntimeError, match="중단"):
+        train(resume_args(base, data_dir, out, "--alpha", "0.5"))
+    monkeypatch.setattr("src.train.train.accumulate_gradients", accumulate_gradients)
+
+    # 지문을 바꾸면 (해시는 맞게 둔 채) 재개 설정 검사에서 거부한다
+    write_style_dir(copy, data_dir, w=[0.0, 1.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="style_sha256"):
+        train(resume_args(base, data_dir, out, "--resume", "--alpha", "0.5"))
+    # alpha = 0으로 이으려 해도 거부한다
+    with pytest.raises(ValueError, match="alpha"):
+        train(resume_args(base, data_dir, out, "--resume"))
+    write_style_dir(copy, data_dir)
+    train(resume_args(base, data_dir, out, "--resume", "--alpha", "0.5"))
+    assert torch.load(out / "checkpoint.pt", weights_only=True)["step"] == 16
+
+
+def test_negative_alpha_also_uses_style_files(use_style_dir, tmp_path):
+    _, data_dir, base, _ = use_style_dir
+    out = tmp_path / "run"
+    train(resume_args(base, data_dir, out, "--alpha", "-0.5", "--max-steps", "2"))
+    config = json.loads((out / "config.json").read_text(encoding="utf-8"))
+    assert config["alpha"] == -0.5 and config["w_p"] == W_TAL
+    assert all(r["style"] != 0 for r in run_records(out) if r["type"] == "train")

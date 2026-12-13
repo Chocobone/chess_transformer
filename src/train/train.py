@@ -8,9 +8,15 @@
 
 평가 때마다와 `--checkpoint-every` 갱신마다 `{out}/checkpoint.pt`를 남긴다. `--resume`으로 다시 실행하면
 마지막 체크포인트에서 이어서 돌고, 결과는 끊기지 않은 학습과 같다.
+
+`--alpha`가 0이 아니면 스타일 항 −Σ π(a|s) · w_p · f̃(s,a)를 더한다. 이때 특성 캐시 `{data_dir}/features.npz`,
+정규화 통계 `style/norm.json`, 그 기사의 지문 `style/w_{기사}.json`이 있어야 한다 (없으면 시작 전에 오류).
+설정에 세 파일의 SHA-256(`style_sha256`)과 `w_p`가 들어가며, 재개할 때 파일이 달라졌으면 거부한다.
+`--alpha 0`이면 이 파일들을 읽지 않고 설정 키도 스타일 항 이전과 같다.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -23,10 +29,11 @@ import numpy as np
 import torch
 from torch.utils.data import BatchSampler, DataLoader, RandomSampler, Sampler
 
-from src.data.dataset import Batch, PositionDataset, collate_fn, player_dir, split_by_moves
+from src.data.dataset import Batch, PositionDataset, StyleInputs, collate_fn, player_dir, split_by_moves
 from src.model.lora import ATTENTION_TARGETS, inject_lora, load_lora, lora_state_dict, save_adapter
 from src.model.transformer import ActionValueTransformer, load_base
 from src.players import PLAYERS
+from src.style.features import FEATURES
 from src.train.losses import total_loss
 from src.train.policy import pad_by_owner, policy_from_q
 
@@ -40,6 +47,7 @@ class Objective:
     lam: float = 1.0
     alpha: float = 0.0
     gamma: float = 0.0
+    w_p: tuple[float, ...] | None = None  # 기사 지문. alpha가 0이 아닐 때만 쓴다
 
 
 def chunk_loss(q: torch.Tensor, chunk: Batch, objective: Objective) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
@@ -49,10 +57,16 @@ def chunk_loss(q: torch.Tensor, chunk: Batch, objective: Objective) -> tuple[tor
     base_log_pi = None
     if objective.gamma > 0:
         base_log_pi, _ = policy_from_q(chunk.q_base, chunk.owner, objective.temperature)
+    features = w_p = None
+    if objective.alpha != 0:
+        if chunk.features is None or objective.w_p is None:
+            raise ValueError("alpha가 0이 아니면 특성(chunk.features)과 w_p가 필요하다")
+        features, _ = pad_by_owner(chunk.features.float(), chunk.owner)
+        w_p = torch.tensor(objective.w_p, dtype=features.dtype, device=features.device)
     return total_loss(
         log_pi, mask, chunk.target_idx, q_base,
         tau=objective.tau, lam=objective.lam, alpha=objective.alpha,
-        gamma=objective.gamma, base_log_pi=base_log_pi,
+        gamma=objective.gamma, base_log_pi=base_log_pi, features=features, w_p=w_p,
     )
 
 
@@ -227,16 +241,48 @@ def truncate_log(path: Path, step: int) -> None:
         f.writelines(kept)
 
 
+STYLE_DIR = Path(__file__).resolve().parents[2] / "style"
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def style_inputs(player: str, data_dir: Path, style_dir: Path | None = None
+                 ) -> tuple[StyleInputs, tuple[float, ...], dict[str, str]]:
+    """스타일 항의 입력: (파일 경로, w_p, 세 파일의 SHA-256). 파일이 없거나 서로 맞지 않으면 오류."""
+    style_dir = Path(style_dir or STYLE_DIR)
+    inputs = StyleInputs(features=Path(data_dir) / "features.npz", norm=style_dir / "norm.json")
+    w_path = style_dir / f"w_{player}.json"
+    for path, how in ((inputs.features, "scripts/label_features.py merge"), (inputs.norm, "python -m src.style.norm"),
+                      (w_path, "python -m src.style.fit")):
+        if not path.exists():
+            raise FileNotFoundError(f"--alpha가 0이 아니면 {path}가 필요하다 ({how}로 만든다)")
+    hashes = {"features": sha256(inputs.features), "norm": sha256(inputs.norm), "w": sha256(w_path)}
+    fingerprint = json.loads(w_path.read_text(encoding="utf-8"))
+    if fingerprint["player"] != player or tuple(fingerprint["features"]) != FEATURES:
+        raise ValueError(f"{w_path}: {player}의 {FEATURES} 지문이 아니다")
+    for key in ("features", "norm"):
+        if fingerprint["sha256"][key] != hashes[key]:
+            raise ValueError(f"{w_path}는 지금의 {getattr(inputs, key)}가 아닌 파일로 추정했다 (SHA-256이 다르다)")
+    return inputs, tuple(float(value) for value in fingerprint["w"]), hashes
+
+
 def train(args: argparse.Namespace) -> dict[str, float]:
     seed_everything(args.seed)
     device = torch.device(args.device)
     amp = device.type == "cuda" and not args.no_amp
-    objective = Objective(args.temperature, args.tau, args.lam, args.alpha, args.gamma)
-    if args.alpha != 0:
-        print("경고: 스타일 특성이 아직 없어 --alpha는 손실에 영향을 주지 않는다")
-
     data_dir = args.data_dir or player_dir(args.player)
-    train_set = PositionDataset(data_dir, "train", args.base)
+    style, w_p, style_sha256 = None, None, None
+    if args.alpha != 0:
+        style, w_p, style_sha256 = style_inputs(args.player, data_dir)
+    objective = Objective(args.temperature, args.tau, args.lam, args.alpha, args.gamma, w_p)
+
+    train_set = PositionDataset(data_dir, "train", args.base, style)
     val_set = PositionDataset(data_dir, "val", args.base)
     if args.eval_positions:
         val_set = torch.utils.data.Subset(val_set, range(min(args.eval_positions, len(val_set))))
@@ -275,6 +321,9 @@ def train(args: argparse.Namespace) -> dict[str, float]:
         train_positions=len(train_set), val_positions=len(val_set),
         trainable_parameters=sum(parameter.numel() for parameter in parameters),
     )
+    if style is not None:
+        # alpha = 0의 설정 키는 스타일 항 이전과 같게 둔다 (기존 체크포인트를 그대로 잇는다)
+        config.update(style_sha256=style_sha256, w_p=list(w_p))
 
     checkpoint_path = out / "checkpoint.pt"
     resumed = None
@@ -404,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--temperature", type=float, default=0.02, help="정책 π = softmax(q / T)의 T")
     parser.add_argument("--lam", type=float, default=1.0, help="기력 항 가중치 λ")
     parser.add_argument("--tau", type=float, default=0.02, help="기력 항의 허용 regret 밴드 τ")
-    parser.add_argument("--alpha", type=float, default=0.0, help="스타일 항 가중치 (이번 타스크에서는 비활성)")
+    parser.add_argument("--alpha", type=float, default=0.0, help="스타일 항 가중치. 0이 아니면 특성 캐시와 style/의 norm.json, w_{기사}.json이 필요하다")
     parser.add_argument("--gamma", type=float, default=0.0, help="모방 항 가중치 (1 − π_base(a*))^γ의 γ")
 
     parser.add_argument("--lr", type=float, default=1e-4)

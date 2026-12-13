@@ -1,0 +1,39 @@
+{
+  "pairs": {
+    "tal-karpov": {
+      "cos": 0.9397524963959681,
+      "interval": [
+        0.8788436117270277,
+        0.9677189217253
+      ]
+    },
+    "tal-smyslov": {
+      "cos": 0.9487946756627341,
+      "interval": [
+        0.8896876093432247,
+        0.9742562501797521
+      ]
+    },
+    "karpov-smyslov": {
+      "cos": 0.9988861477002934,
+      "interval": [
+        0.9971972614214764,
+        0.9996256196876337
+      ]
+    }
+  },
+  "order": {
+    "statistic": "d(tal,smyslov) - max(d(tal,karpov), d(karpov,smyslov)), d = 1 - cos",
+    "G": -0.009042179266765982,
+    "interval": [
+      -0.019332156890405395,
+      -0.0008094581401251398
+    ],
+    "predicted_order_holds": false
+  },
+  "bootstrap": {
+    "count": 1000,
+    "seed": 0,
+    "pairing": "같은 반복 번호끼리 (기사마다 독립 추출)"
+  }
+}

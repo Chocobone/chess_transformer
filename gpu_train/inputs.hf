@@ -2,5 +2,5 @@
 # fetch_inputs.sh는 HF_REVISION(커밋 해시)으로 받는다. 태그는 사람이 읽기 위한 값이다.
 # 비밀 값(토큰)은 여기에 두지 않는다.
 HF_REPO=chocobone/player_chessengine
-HF_REVISION=89274bdcf4c590fd9efe687533411a9be75b4705
-HF_TAG=inputs-20261130
+HF_REVISION=5770429b13ee52a11aecb89875d5a03d89af7ad6
+HF_TAG=inputs-20261213

@@ -26,7 +26,7 @@ mydocs/test_result/에 정리
 | 파일 | 하는 일 |
 |---|---|
 | `runs.py` | 학습 ID(R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke, 270M용 R1_270M·R2_270M·R8_270M·smoke_270M)별 설정. `python -m gpu_train.runs list`로 목록을 본다 |
-| `inputs.sha256`, `check_inputs.sh` | 입력 17개의 SHA-256과 확인 스크립트 (136M 13개 + 270M 4개) |
+| `inputs.sha256`, `check_inputs.sh` | 입력 20개의 SHA-256과 확인 스크립트 (136M 13개 + 270M 4개 + 특성 캐시 3개) |
 | `make_manifest.sh` | `inputs.sha256`을 다시 만든다 (입력을 바꿨을 때만, 로컬에서) |
 | `inputs.hf` | 입력을 받을 Hugging Face 저장소 ID와 고정 커밋 해시 |
 | `upload_inputs.sh` | 로컬에서 입력을 Hugging Face 비공개 저장소에 올리고 `inputs.hf`를 채운다 |
@@ -122,7 +122,7 @@ bash gpu_train/setup_env.sh
 
 ## 5. 입력 받기
 
-베이스 가중치와 전처리 데이터·q 캐시는 git에 없다. 17개 파일, 1,799,659,685 bytes(약 1.7 GiB)다 (136M용 13개 660,418,156 bytes + `270M.pt`와 270M q 캐시 3개). 목록과 SHA-256은 `gpu_train/inputs.sha256`에 있다.
+베이스 가중치와 전처리 데이터·q 캐시·특성 캐시는 git에 없다. 20개 파일, 1,963,936,319 bytes(약 1.8 GiB)다 (136M용 13개 660,418,156 bytes + `270M.pt`와 270M q 캐시 3개 + 스타일 특성 캐시 `features.npz` 3개 164,276,634 bytes, Task #16). 목록과 SHA-256은 `gpu_train/inputs.sha256`에 있다.
 
 ### Hugging Face에서 받기 (기본)
 
@@ -150,7 +150,7 @@ bash gpu_train/fetch_inputs.sh
 
 1. `inputs.hf`의 리비전에서 `inputs.sha256`을 먼저 받아 git의 `inputs.sha256`과 비교한다. 다르면 멈춘다
 2. 매니페스트에 적힌 파일만 저장소 루트의 같은 경로로 받는다. 이미 받은 같은 파일은 다시 받지 않는다
-3. `check_inputs.sh`를 돌린다. 끝에 `입력 확인 통과: 17개`가 나와야 한다
+3. `check_inputs.sh`를 돌린다. 끝에 `입력 확인 통과: 20개`가 나와야 한다
 
 - 받는 중 생기는 `.cache/huggingface/`(저장소 루트)는 git 제외다. 다음 받기에서 같은 파일인지 판단하는 데 쓰이므로 지우지 않는다.
 - **입력이 갱신되면**: 로컬에서 새로 올리고 `inputs.hf`를 커밋한다 (11절, 처음 올리기도 같다). 서버에서는 학습이 돌고 있지 않을 때 `git pull` 후 `fetch_inputs.sh`를 다시 실행한다.
@@ -163,7 +163,7 @@ bash gpu_train/fetch_inputs.sh
 # -R은 상대 경로를 그대로 유지한다
 rsync -avR --progress \
   base_model/{136M,270M}.pt \
-  data/processed/{tal,karpov,smyslov}/{train.jsonl,val.jsonl,stats.json,base_q_136M.npz,base_q_270M.npz} \
+  data/processed/{tal,karpov,smyslov}/{train.jsonl,val.jsonl,stats.json,base_q_136M.npz,base_q_270M.npz,features.npz} \
   사용자@서버:/서버의/저장소/경로/
 ```
 
@@ -172,7 +172,7 @@ rsync가 없으면 같은 상대 경로로 `scp`한다. 옮긴 뒤 서버에서 
 ### 확인
 
 ```bash
-bash gpu_train/check_inputs.sh      # "입력 확인 통과: 17개"가 나와야 한다
+bash gpu_train/check_inputs.sh      # "입력 확인 통과: 20개"가 나와야 한다
 ```
 
 하나라도 다르거나 없으면 그 파일 이름이 나오고 종료 코드 1로 끝난다. `fetch_inputs.sh`를 다시 실행하거나 그 파일을 다시 옮긴다. `train.sbatch`도 학습 전에 이 확인을 하고, 실패하면 종료 코드 2로 끝난다.
@@ -191,7 +191,7 @@ cat runs/gpu/logs/smoke_*.out         # 끝나면
 
 | 항목 | 어디서 | 기대 |
 |---|---|---|
-| 입력 확인 | 작업 출력 첫 줄 | `입력 확인 통과: 17개` |
+| 입력 확인 | 작업 출력 첫 줄 | `입력 확인 통과: 20개` |
 | GPU | `runs/gpu/meta/smoke_*.txt`의 `GPU:`, `torch:` 줄 | GPU 이름이 나오고 `GPU 보임 True` |
 | 완료 | 작업 출력 끝, `runs/gpu/smoke/DONE` | `smoke 완료 (시도 1회, step 50)` |
 | 다음 작업 | 작업 출력, `sacct --name=smoke` | `다음 작업 … 예약` 뒤 `다음 작업 … 취소`. sacct에 두 번째 작업이 `CANCELLED`로 남는다 |

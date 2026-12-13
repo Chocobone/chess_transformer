@@ -190,7 +190,7 @@ def test_270m_runs_are_listed_with_base(capsys):
 
 @pytest.fixture
 def manifest_repo(tmp_path):
-    """make_manifest.sh가 읽을 가짜 입력 17개가 있는 임시 저장소."""
+    """make_manifest.sh가 읽을 가짜 입력 20개가 있는 임시 저장소."""
     import shutil
     import subprocess
     (tmp_path / "gpu_train").mkdir()
@@ -201,7 +201,7 @@ def manifest_repo(tmp_path):
     for player in ("tal", "karpov", "smyslov"):
         folder = tmp_path / "data/processed" / player
         folder.mkdir(parents=True)
-        for name in ("train.jsonl", "val.jsonl", "stats.json", "base_q_136M.npz", "base_q_270M.npz"):
+        for name in ("train.jsonl", "val.jsonl", "stats.json", "base_q_136M.npz", "base_q_270M.npz", "features.npz"):
             (folder / name).write_text(player + name, encoding="utf-8")
     git = ["git", "-c", "user.email=test@example.com", "-c", "user.name=test"]
     subprocess.run([*git, "init", "-q"], cwd=tmp_path, check=True)
@@ -228,7 +228,8 @@ def test_make_manifest_keeps_136m_order_and_appends_270m(manifest_repo):
     assert subprocess.run(["bash", str(script)], capture_output=True).returncode == 0
     full = manifest_paths(out)
     assert full[:14] == base_only
-    assert full[14:] == [f"data/processed/{p}/base_q_270M.npz" for p in ("tal", "karpov", "smyslov")]
-    assert out.read_text(encoding="utf-8").startswith("# 입력 파일 17개")
+    assert full[14:17] == [f"data/processed/{p}/base_q_270M.npz" for p in ("tal", "karpov", "smyslov")]
+    assert full[17:] == [f"data/processed/{p}/features.npz" for p in ("tal", "karpov", "smyslov")]
+    assert out.read_text(encoding="utf-8").startswith("# 입력 파일 20개")
 
     assert subprocess.run(["bash", str(script), "--all"], capture_output=True).returncode == 1

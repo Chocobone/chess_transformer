@@ -113,13 +113,29 @@ python -m src.train.train --player tal --base base_model/270M.pt --out runs/tal_
 | `--temperature` | 0.02 | 정책 π = softmax(q / T)의 T |
 | `--lam`, `--tau` | 1.0, 0.02 | 기력 항 가중치 λ, 허용 regret 밴드 τ |
 | `--gamma` | 0.0 | 모방 항 가중치 (1 − π_base(a*))^γ. 0이면 일반 교차엔트로피 |
-| `--alpha` | 0.0 | 스타일 항 가중치 (스타일 특성이 아직 없어 효과 없음) |
+| `--alpha` | 0.0 | 스타일 항 가중치. 0이 아니면 특성 캐시와 지문이 필요하다 (아래 "스타일 항") |
 | `--lr`, `--epochs` | 1e-4, 3 | AdamW, 선형 워밍업 후 코사인 감쇠 |
 | `--batch-positions` | 32 | 갱신 1회에 쓰는 국면 수 |
 | `--max-moves-per-forward` | 128 | 한 번에 순전파·역전파하는 합법수 수의 한도 |
 | `--eval-every` | 500 | 평가 주기 (갱신 횟수) |
 | `--checkpoint-every` | 200 | 재개용 체크포인트 저장 주기 (갱신 횟수). 평가 때는 항상 저장한다. 0이면 평가 때만 |
 | `--resume` | 꺼짐 | `--out`에 체크포인트가 있으면 이어서 돈다 (아래 "중단과 재개") |
+
+### 스타일 항 (`--alpha` ≠ 0, Task #16)
+
+손실은 L = L_imit + α · L_style + λ · L_strength이고, L_style = −Σ_a π(a|s) · w_p · f̃(s,a)다 (`src/train/losses.py`). α가 0이 아니면 다음 세 파일을 읽는다. 하나라도 없으면 학습을 시작하기 전에 멈춘다.
+
+| 파일 | 만드는 방법 | git |
+|---|---|---|
+| `{data_dir}/features.npz` | `scripts/label_features.py label` → `merge` (정규화 전 특성 4성분, 합법수 순서는 q 캐시와 같다) | 아니오 (서버는 `fetch_inputs.sh`로 받는다) |
+| `style/norm.json` | `python -m src.style.norm` (세 기사 train의 μ, σ) | 예 |
+| `style/w_{기사}.json` | `python -m src.style.fit` (기사 지문 w_p, train만 사용) | 예 |
+
+- **검사**: 지문 파일에 적힌 특성·norm 파일의 SHA-256이 지금 파일과 다르면 멈춘다. 지문을 다시 추정하지 않고 특성이나 norm만 바꾼 경우를 막는다.
+- **설정과 재개**: α ≠ 0이면 `config.json`에 `style_sha256`(features, norm, w)과 `w_p`가 들어간다. `--resume` 때 세 파일 중 하나라도 바뀌었으면 거부한다. α = 0의 설정 키는 스타일 항 이전과 같아서 기존 체크포인트를 그대로 잇는다.
+- **val**: 학습 중 평가(`evaluate`)는 스타일 지표를 내지 않는다. 데이터셋은 train에만 특성을 붙인다.
+- **메모리**: 특성은 국면당 합법수 × 4개(float32)라 GPU 메모리에 거의 영향이 없다. CPU에서 136M을 float32로 돌릴 때는 `--max-moves-per-forward 32`로 Docker 7.8 GiB 안에 들었다(최대 5.84 GiB, 128에서는 메모리 부족).
+- **α 값**: a₁·a₂는 `scripts/measure_alpha.py`로 학습 시작 시점의 기울기 비에서 정한다 (기준 문서 6.2절, `gpu_train/README.md` 9절).
 
 ### GPU 메모리와 `--max-moves-per-forward`
 

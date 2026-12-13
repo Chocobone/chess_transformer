@@ -44,6 +44,7 @@ mydocs/test_result/에 정리
 | `install_stockfish.sh` | 정적 빌드 파일을 SHA-256·CPU 지원·bench로 확인하고 `runs/tools/stockfish/`에 설치한다 (`setup_env.sh`가 부른다) |
 | `submit_match.sh`, `match.sbatch` | 짝 대국 묶음 여러 개(`src/match/play.py`)를 sbatch 작업 하나로 제출한다 (9절 대국) |
 | `submit_quality.sh`, `quality.sbatch` | C4 Stockfish 기준 수 품질 탐색(`src/match/quality.py`)을 CPU 작업으로 제출한다 (9절 C4) |
+| `submit_alpha.sh`, `alpha.sbatch` | a₁·a₂ 기울기 측정(`scripts/measure_alpha.py`)을 GPU 작업으로 제출한다 (9절 a₁·a₂) |
 
 결과는 모두 `runs/gpu/` 아래에 쌓인다 (git 제외).
 
@@ -58,6 +59,7 @@ mydocs/test_result/에 정리
 | `runs/gpu/eval/` | 재평가 결과: `{폴더 이름}.json`·`.txt`, 기록 `meta_{작업ID}.txt`, GPU 로그 `gpu_{작업ID}.log` |
 | `runs/gpu/dump/` | 모델 출력 덤프: `positions.npz`, `base.npz`, `{모델 ID}.npz`·`.json`·`.txt`, 기록 `meta_{작업ID}.txt`, GPU 로그 |
 | `runs/gpu/match/{이름}/` | 대국: `games.pgn`, `index.jsonl`, `config.json`, `runs.jsonl`. 같은 폴더에 `{이름}.txt`(출력), `meta_{작업ID}.txt`, GPU 로그 |
+| `runs/gpu/alpha/` | a₁·a₂: `alpha.json`(배치별 기울기 노름, 기사별 α, 중앙값), `alpha_{작업ID}.txt`(출력), `meta_{작업ID}.txt`, GPU 로그 |
 | `runs/gpu/quality/` | C4: `best.jsonl`·`moves.jsonl`(탐색 캐시), `{모델 ID}.npz`, `quality.json`, `config.json`, `meta_{작업ID}.txt` |
 | `runs/tools/` | Stockfish 정적 빌드 파일(`stockfish-dist/`)과 설치본(`stockfish/`), 오프닝 책 zip (로컬 선별용) |
 
@@ -513,6 +515,20 @@ LABEL_DEPTH=<확정한 깊이> bash gpu_train/label.sbatch label tal
 
 - 조각(1,000국면)마다 저장한다. 끊기면 같은 명령으로 이어서 하고, 다 만들면 `data/processed/{기사}/features.npz`로 합친다
 - 프로세스 수는 `LABEL_WORKERS`로 정한다 (기본: CPU 수)
+
+### a₁·a₂ 측정 (`alpha.sbatch`, Task #16)
+
+α > 0 학습(R3~R7, R9, R10)의 α를 정한다 (기준 문서 6.2절). 기사마다 136M 베이스에 새 LoRA를 붙이고, train 32국면 배치 50개(seed 1)에서 ‖∇L_imit‖와 ‖∇L_style‖를 따로 잰다. α_p(r) = r · 평균‖∇L_imit‖ / 평균‖∇L_style‖이고, a₁(r = 0.3)과 a₂(r = 1.0)는 세 기사 값의 중앙값이다.
+
+```bash
+bash gpu_train/check_inputs.sh            # 특성 캐시 3개를 포함해 "입력 확인 통과: 20개"
+bash gpu_train/submit_alpha.sh            # 인자 없음
+cat runs/gpu/logs/alpha_*.out             # 끝에 "a₁ = …, a₂ = … (세 기사 중앙값)"
+```
+
+- 입력: q 캐시와 특성 캐시(`features.npz`, 5절 입력), `style/norm.json`, `style/w_{기사}.json`(git)
+- 학습과 같은 설정이다: rank 16, LoRA alpha 32, temperature 0.02, 합법수 한도 128, CUDA면 bfloat16
+- 결과 `runs/gpu/alpha/alpha.json`을 로컬로 가져와 `mydocs/test_result/`에 정리한다. 값은 α > 0 학습 전에 기준 문서에 정정으로 기록하고 `runs.py`에 넣는다 (11절)
 
 ## 10. 문제 해결
 

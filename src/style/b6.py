@@ -6,7 +6,8 @@
 전체에서 계산한다. 묶음 k국면의 점수 합 Z_q가 가장 큰 기사로 묶음을 분류하고, 어댑터의 기사로 분류된 비율이 재현율이다.
 
 k 곡선: k = 10, 25, 50, 100. 반복마다 S_val의 대국을 복원 추출하고, 뽑힌 국면(중복 포함)을 섞어 k개씩 나눈다
-(남는 국면은 버린다). 2,000회, seed 0. 판정 k는 "세 α = 0 어댑터 모두 재현율 구간 폭 ≤ 0.1인 가장 작은 k"다.
+(남는 국면은 버린다). 2,000회, seed 0. 판정 k는 "세 α = 0 어댑터 모두 재현율 구간 폭 ≤ 0.1인 k 중 가장 큰 k"다
+(기준 문서 4.4절 정정, 2026-12-13. 처음 기준 "가장 작은 k"는 폭이 k와 함께 줄어든다는 전제였으나 실제로는 커졌다).
 없으면 판정 k를 정하지 않고 멈춘다 (결과를 보고하고 지시를 받는다).
 
 입력: 덤프 `runs/gpu/dump/`(positions.npz, base.npz, {모델}.npz), 기사별 `features.npz`의 val 특성,
@@ -177,9 +178,9 @@ def k_curve(data: StyleDump, w: np.ndarray, adapters: dict[str, str] = ADAPTERS,
 
 
 def choose_k(curve: dict, max_width: float = MAX_WIDTH) -> int | None:
-    """세 어댑터 모두 구간 폭 ≤ max_width인 가장 작은 k. 없으면 None."""
+    """세 어댑터 모두 구간 폭 ≤ max_width인 k 중 가장 큰 k. 없으면 None."""
     passing = [int(k) for k, row in curve.items() if row["max_width"] <= max_width]
-    return min(passing) if passing else None
+    return max(passing) if passing else None
 
 
 def main() -> None:
@@ -192,7 +193,7 @@ def main() -> None:
     w = load_fingerprints()
     curve = k_curve(data, w)
     chosen = choose_k(curve)
-    result = {"rule": f"세 어댑터 모두 재현율 95% 구간 폭 ≤ {MAX_WIDTH}인 가장 작은 k", "ks": list(KS),
+    result = {"rule": f"세 어댑터 모두 재현율 95% 구간 폭 ≤ {MAX_WIDTH}인 k 중 가장 큰 k", "ks": list(KS),
               "n_boot": N_BOOT, "seed": SEED, "adapters": ADAPTERS, "positions": len(data.target),
               "games": data.games()[1], "w": w.tolist(), "curve": curve, "k": chosen}
     args.out.parent.mkdir(parents=True, exist_ok=True)

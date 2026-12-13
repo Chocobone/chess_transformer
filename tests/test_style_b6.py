@@ -86,8 +86,9 @@ def test_recall_uses_given_order():
 
 
 def test_choose_k_rule():
-    curve = {"10": {"max_width": 0.15}, "25": {"max_width": 0.09}, "50": {"max_width": 0.05}, "100": {"max_width": 0.2}}
-    assert b6.choose_k(curve) == 25
+    curve = {"10": {"max_width": 0.06}, "25": {"max_width": 0.09}, "50": {"max_width": 0.125}, "100": {"max_width": 0.2}}
+    assert b6.choose_k(curve) == 25  # 폭 기준을 지키는 k 중 가장 큰 k (기준 문서 4.4절 정정)
+    assert b6.choose_k({"10": {"max_width": 0.15}, "25": {"max_width": 0.05}, "50": {"max_width": 0.08}}) == 50
     assert b6.choose_k({"10": {"max_width": 0.1}}) == 10  # 폭 0.1은 통과
     assert b6.choose_k({"10": {"max_width": 0.11}, "25": {"max_width": 0.3}}) is None
 

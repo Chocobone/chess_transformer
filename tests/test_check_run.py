@@ -28,9 +28,10 @@ def write_style(root):
 
 
 def write_run(folder, run_id, hashes=None, total=60, steps=(20, 40, 60), style=0.0, done=True, **overrides):
-    """학습 정의대로 만든 가짜 학습 폴더."""
+    """학습 정의대로 만든 가짜 학습 폴더. 워밍업은 train.py처럼 전체 갱신의 10%로 줄여 기록한다."""
     folder.mkdir(parents=True)
-    config = check_run.expected_config(run_id) | {"total_steps": total, "device": "cuda"}
+    config = check_run.expected_config(run_id)
+    config |= {"total_steps": total, "device": "cuda", "warmup_steps": min(config["warmup_steps"], max(1, total // 10))}
     if hashes is not None:
         config |= {"style_sha256": hashes, "w_p": W_TAL}
     config |= overrides
@@ -80,6 +81,29 @@ def test_config_mismatch(tmp_path, style_setup, key, value):
     folder = write_run(tmp_path / "R4", "R4", hashes=style_setup[2], style=-0.7, **{key: value})
     problems = run_check("R4", folder, style_setup)[0]
     assert any(problem.startswith(f"{key}:") for problem in problems)
+
+
+def test_short_run_records_reduced_warmup(tmp_path, style_setup):
+    # smoke_alpha (2026-12-15 서버): 50갱신이라 config.json의 warmup_steps가 5로 기록된다
+    folder = write_run(tmp_path / "smoke_alpha", "smoke_alpha", hashes=style_setup[2], total=50, steps=(20, 40, 50),
+                       style=-0.7)
+    assert json.loads((folder / "config.json").read_text(encoding="utf-8"))["warmup_steps"] == 5
+    assert run_check("smoke_alpha", folder, style_setup)[0] == []
+
+
+@pytest.mark.parametrize("total, warmup", [(50, 6), (50, 200), (7455, 199), (7455, 745)])
+def test_warmup_mismatch(tmp_path, style_setup, total, warmup):
+    folder = write_run(tmp_path / "R4", "R4", hashes=style_setup[2], total=total, steps=(20, total), style=-0.7,
+                       warmup_steps=warmup)
+    assert run_check("R4", folder, style_setup)[0] == [
+        f"warmup_steps: config.json {warmup}, 정의 {check_run.effective_warmup(200, total)}"]
+
+
+def test_effective_warmup_matches_train():
+    import inspect
+    from src.train import train
+    assert "warmup_steps = min(args.warmup_steps, max(1, total_steps // 10))" in inspect.getsource(train.train)
+    assert [check_run.effective_warmup(200, total) for total in (1, 9, 50, 2000, 7455)] == [1, 1, 5, 200, 200]
 
 
 def test_missing_config_key(tmp_path, style_setup):

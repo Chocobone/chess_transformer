@@ -11,6 +11,9 @@
 - train 기록의 손실 항과 기울기 노름이 모두 유한하다. α ≠ 0이면 스타일 항이 0이 아닌 기록이 있고, α = 0이면 모두 0이다
 
 종료 코드: 0 통과, 1 불일치, 2 폴더나 파일이 없음
+
+학습 정의의 인자 파서를 쓰려고 `src.train.train`(torch, numpy)을 불러온다. 서버에서는 학습용 conda 환경
+(`site.env`의 `CONDA_ENV`)을 켜고 실행한다.
 """
 
 from __future__ import annotations
@@ -69,6 +72,11 @@ def expected_style(player: str, style_dir: Path, manifest: dict[str, str]) -> tu
     return hashes, w
 
 
+def effective_warmup(warmup_steps: int, total_steps: int) -> int:
+    """`src/train/train.py`가 실제로 쓰고 `config.json`에 기록하는 워밍업: 전체 갱신의 10%를 넘지 않는다."""
+    return min(warmup_steps, max(1, total_steps // 10))
+
+
 def is_finite_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -90,6 +98,10 @@ def check(run_id: str, folder: Path, style_dir: Path = REPO / "style", manifest:
 
     # 학습 설정
     expected = expected_config(run_id) if expected is None else expected
+    total = config.get("total_steps")
+    if "warmup_steps" in expected and isinstance(total, int):
+        # 짧은 학습(smoke)은 워밍업이 줄어든 값으로 기록된다
+        expected = expected | {"warmup_steps": effective_warmup(expected["warmup_steps"], total)}
     for key, value in expected.items():
         if key in ENVIRONMENT_ARGS:
             continue
@@ -117,7 +129,6 @@ def check(run_id: str, folder: Path, style_dir: Path = REPO / "style", manifest:
 
     # 끝까지 돌았는가
     train = [record for record in records if record.get("type") == "train"]
-    total = config.get("total_steps")
     if not (folder / "DONE").exists():
         problems.append("DONE이 없다 (학습이 끝나지 않았다)")
     if not train:

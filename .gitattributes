@@ -5,3 +5,5 @@
 gpu_train/site.env* text eol=lf
 gpu_train/inputs.sha256 text eol=lf
 gpu_train/inputs.hf text eol=lf
+# style 파일은 지문 파일에 LF 기준 해시가 적혀 있으므로 LF로 고정한다 (CRLF면 해시 검사가 실패한다)
+style/*.json text eol=lf

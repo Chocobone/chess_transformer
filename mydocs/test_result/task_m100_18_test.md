@@ -2,7 +2,7 @@
 
 ## 1. 서버 smoke (`smoke_alpha`, 단계 2)
 
-작업지시자가 GPU 서버에서 `bash gpu_train/submit.sh smoke_alpha`를 실행했다 (2026-12-15). 아래는 작업 출력 `runs/gpu/logs/smoke_alpha*`의 전문이다. 작업지시자가 넘긴 원본은 `mydocs/test_result/smoke_test_result.md`.
+작업지시자가 GPU 서버에서 `bash gpu_train/submit.sh smoke_alpha`를 실행했다 (2026-12-15). 아래는 작업 출력 `runs/gpu/logs/smoke_alpha*`의 전문이다. 작업지시자가 넘긴 원본 `smoke_test_result.md`는 내용을 1.1절에 옮긴 뒤 삭제했다 (작업지시자 결정, 2026-12-16).
 
 설정: 탈, α = a₂ = 8.46444, λ = 1, 50갱신, 평가 25갱신마다 val 500국면 (`runs.py`의 `smoke_alpha`, R4와 출력 폴더·갱신 수·평가 설정만 다르다).
 
@@ -88,3 +88,62 @@ sbatch: MOANA: Job submitted
 - 변형 시험: 사본에서 워밍업 보정을 지우면 7건이 실패한다 (새 테스트 3건: 짧은 학습 통과, 50갱신의 워밍업 6·200 검출. 나머지 4건은 줄어든 워밍업을 기록한 가짜 폴더로 통과를 기대하는 기존 테스트). 7,455갱신 경우는 보정과 무관해 그대로 통과한다
 - 전체 `pytest --ignore=tests/test_play_server.py`: **508 passed**, 경고 57 (6분 13초). 단계 1의 502에 새 테스트 6건
 - 서버 `check_run smoke_alpha` 재실행 (`d9d6c3e`, `training` 환경): **통과** (작업지시자 보고, 2026-12-15)
+
+## 2. 본 학습 (단계 3)
+
+학습마다 서버에서 작업지시자가 `check_run`을 실행한 결과를 적는다 (단계 2 보고서 3절 절차). 작업 ID·노드·시작/끝 시각은 작업 출력 `runs/gpu/logs/<ID>*`를 받으면 채운다.
+
+### 2.1 R4 (탈, α = a₂ = 8.46444, λ = 1) — 2026-12-16 보고
+
+| 항목 | 값 |
+|---|---|
+| 서버 git HEAD | `d9d6c3e` (HEAD = `origin/devel`) |
+| `git status --short gpu_train style src` | ` M gpu_train/site.env.example`만 (학습 정의와 무관) |
+| `check_run R4` | **통과**, 종료 코드 0 |
+| 갱신 수 | 7,455 / 7,455 (R1과 같음) |
+| 학습 시간 | 7.65시간 (R1 7.73시간, 예상 약 7.9시간) |
+| torch 최대 메모리 | 4.571652 GiB (smoke_alpha와 같음) |
+| 이어 간 횟수 | 0 |
+| eval 기록 | 8회 |
+| 작업 ID, 노드, 시작·끝 시각 | (작업 출력 받으면 기록) |
+
+처음·마지막 train 기록 (`check_run` 요약):
+
+| 항 | 처음 | 마지막 |
+|---|---|---|
+| loss | −4.4027 | −4.7704 |
+| imitation | 1.2183 | 4.1402 |
+| style | −0.6646 | −1.0602 |
+| strength | 0.004653 | 0.063794 |
+| grad_norm | 0.4467 | 8.1339 |
+
+- 모두 유한하다. 멈추는 조건(NaN, 오류 반복, `check_run` 실패)에 해당하지 않는다.
+- 마지막 기록 한 줄은 배치 하나의 값이라 흔들림이 크다 (참고: R1도 마지막 imitation 2.053, grad_norm 3.71인데 마지막 10기록 평균 imitation은 1.127). R4의 imitation 4.14, grad_norm 8.13이 추세인지는 `log.jsonl`을 받아야 볼 수 있다. 해석은 하지 않는다 (판정은 #19).
+
+### 2.2 R6 (스미슬로프, α = a₂ = 8.46444, λ = 1) — 2026-12-17 보고
+
+| 항목 | 값 |
+|---|---|
+| 서버 git HEAD | `d9d6c3e` (HEAD = `origin/devel`) |
+| `git status --short gpu_train style src` | ` M gpu_train/site.env.example`만 (학습 정의와 무관) |
+| `check_run R6` | **통과**, 종료 코드 0 |
+| 갱신 수 | 8,736 / 8,736 (R2와 같음) |
+| 학습 시간 | 9.14시간 (예상 약 9.3시간) |
+| torch 최대 메모리 | 4.571652 GiB (R4와 같음) |
+| 이어 간 횟수 | **1** |
+| eval 기록 | 9회 |
+| 작업 ID, 노드, 시작·끝 시각 | (작업 출력 받으면 기록) |
+
+처음·마지막 train 기록 (`check_run` 요약):
+
+| 항 | 처음 | 마지막 |
+|---|---|---|
+| loss | −3.6310 | −6.1915 |
+| imitation | 1.1420 | 1.0492 |
+| style | −0.5644 | −0.8560 |
+| strength | 0.004440 | 0.004832 |
+| grad_norm | 0.4360 | 1.4327 |
+
+- 모두 유한하다. 멈추는 조건(NaN, 오류 반복, `check_run` 실패)에 해당하지 않는다.
+- 이어 간 횟수 1: 시간 제한으로 끊기면 이어 가는 작업이 자동 예약되는 기존 방식이다 (구현 계획서 단계 3). 갱신 수가 다 찼고 `check_run`이 통과했으므로 다음 학습을 막지 않는다. 끊긴 까닭(시간 제한인지 다른 오류인지)은 작업 출력 `runs/gpu/logs/<ID>*`를 받아 확인한다.
+- 해석은 하지 않는다 (판정은 #19).

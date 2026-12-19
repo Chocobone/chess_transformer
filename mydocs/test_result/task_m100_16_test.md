@@ -8,7 +8,7 @@
 - 배치마다 ‖∇L_imit‖와 ‖∇L_style‖를 따로 역전파해 LoRA 파라미터 전체의 L2 노름을 잰다. 표의 값은 50개 평균
 - α_p(r) = r · ‖∇L_imit‖ / ‖∇L_style‖, r = 0.3 (a₁), 1.0 (a₂). a = 세 기사 값의 중앙값
 - 정밀도: CUDA bfloat16 autocast (학습과 같음)
-- GPU 기종, git HEAD: `runs/gpu/alpha/meta_*.txt` 회수 후 기록 (미회수)
+- GPU 기종, git HEAD: NVIDIA RTX A2000 (moana-u1), `5749e79`. 작업 228643, 2026-12-14 12:01:06 ~ 12:16:33, 종료 코드 0 (`runs/gpu/alpha/meta_228643.txt`, 2026-12-19 회수)
 
 ## 2. 결과
 

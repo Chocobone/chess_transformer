@@ -7,7 +7,13 @@ from gpu_train import runs
 from src.train.train import build_parser
 
 READY = {"R1": "tal", "R2": "smyslov", "R8": "karpov"}
-PENDING = ("R3", "R4", "R5", "R6", "R7", "R9", "R10")
+# α > 0 학습 (기준 문서 8.1절, α는 6.2절): 기사, α, λ
+STYLE_RUNS = {
+    "R3": ("tal", 2.53933, 1.0), "R4": ("tal", 8.46444, 1.0),
+    "R5": ("smyslov", 2.53933, 1.0), "R6": ("smyslov", 8.46444, 1.0),
+    "R9": ("karpov", 2.53933, 1.0), "R10": ("karpov", 8.46444, 1.0),
+    "R7": ("tal", 8.46444, 0.0),
+}
 # 학습 결과가 아니라 데이터·실행에 따라 정해지는 config.json 키
 RUN_SPECIFIC = {"out", "seed", "base_config", "amp", "total_steps", "train_positions", "val_positions",
                 "trainable_parameters", "device"}
@@ -31,10 +37,27 @@ def test_ready_runs_follow_criteria(run_id):
     assert args.out == f"runs/gpu/{run_id}"
 
 
-@pytest.mark.parametrize("run_id", PENDING)
-def test_pending_runs_are_rejected(run_id):
-    with pytest.raises(ValueError, match="α가 아직 없다"):
-        runs.train_args(run_id)
+@pytest.mark.parametrize("run_id", STYLE_RUNS)
+def test_style_runs_follow_criteria(run_id):
+    """8.1절 공통 설정에 α·λ만 표대로 다르다. α는 기준 문서 6.2절 값이다."""
+    player, alpha, lam = STYLE_RUNS[run_id]
+    args, r1 = parse(run_id), parse("R1")
+    assert (args.player, args.alpha, args.lam, args.seed) == (player, alpha, lam, 1)
+    assert args.out == f"runs/gpu/{run_id}"
+    changed = {key for key, value in vars(r1).items() if vars(args)[key] != value}
+    assert changed <= {"player", "alpha", "lam", "out"}
+
+
+def test_alpha_values_match_criteria():
+    assert (runs.A1, runs.A2) == (2.53933, 8.46444)
+    assert all(run.alpha is not None for run in runs.RUNS.values())
+
+
+def test_smoke_alpha_is_short_and_otherwise_like_r4():
+    smoke, r4 = vars(parse("smoke_alpha")), vars(parse("R4"))
+    assert (smoke["max_steps"], smoke["eval_every"], smoke["eval_positions"]) == (50, 25, 500)
+    changed = {key for key in r4 if smoke[key] != r4[key]}
+    assert changed == {"out", "max_steps", "eval_every", "eval_positions"}
 
 
 def test_ablation_run_has_no_strength_term():
@@ -58,7 +81,7 @@ def test_unknown_run_id():
     with pytest.raises(KeyError):
         runs.get_run("R11")
     assert runs.main(["args", "R11"]) == 1
-    assert runs.main(["args", "R3"]) == 1
+    assert runs.main(["args", "R3"]) == 0
 
 
 @pytest.mark.parametrize("run_id", READY)
@@ -164,7 +187,8 @@ PAIRS_270M = {"R1_270M": "R1", "R2_270M": "R2", "R8_270M": "R8", "smoke_270M": "
 
 
 def test_136m_commands_are_unchanged():
-    ready = [run_id for run_id, run in runs.RUNS.items() if run.alpha is not None and run.base == runs.BASE_136M]
+    # α > 0 학습(Task #18)은 test_style_runs_follow_criteria가 확인한다
+    ready = [run_id for run_id, run in runs.RUNS.items() if run.alpha == 0 and run.base == runs.BASE_136M]
     assert ready == list(GOLDEN_136M)
     for run_id, command in GOLDEN_136M.items():
         assert " ".join(runs.train_args(run_id)) == command
@@ -190,7 +214,7 @@ def test_270m_runs_are_listed_with_base(capsys):
 
 @pytest.fixture
 def manifest_repo(tmp_path):
-    """make_manifest.sh가 읽을 가짜 입력 17개가 있는 임시 저장소."""
+    """make_manifest.sh가 읽을 가짜 입력 20개가 있는 임시 저장소."""
     import shutil
     import subprocess
     (tmp_path / "gpu_train").mkdir()
@@ -201,7 +225,7 @@ def manifest_repo(tmp_path):
     for player in ("tal", "karpov", "smyslov"):
         folder = tmp_path / "data/processed" / player
         folder.mkdir(parents=True)
-        for name in ("train.jsonl", "val.jsonl", "stats.json", "base_q_136M.npz", "base_q_270M.npz"):
+        for name in ("train.jsonl", "val.jsonl", "stats.json", "base_q_136M.npz", "base_q_270M.npz", "features.npz"):
             (folder / name).write_text(player + name, encoding="utf-8")
     git = ["git", "-c", "user.email=test@example.com", "-c", "user.name=test"]
     subprocess.run([*git, "init", "-q"], cwd=tmp_path, check=True)
@@ -228,7 +252,8 @@ def test_make_manifest_keeps_136m_order_and_appends_270m(manifest_repo):
     assert subprocess.run(["bash", str(script)], capture_output=True).returncode == 0
     full = manifest_paths(out)
     assert full[:14] == base_only
-    assert full[14:] == [f"data/processed/{p}/base_q_270M.npz" for p in ("tal", "karpov", "smyslov")]
-    assert out.read_text(encoding="utf-8").startswith("# 입력 파일 17개")
+    assert full[14:17] == [f"data/processed/{p}/base_q_270M.npz" for p in ("tal", "karpov", "smyslov")]
+    assert full[17:] == [f"data/processed/{p}/features.npz" for p in ("tal", "karpov", "smyslov")]
+    assert out.read_text(encoding="utf-8").startswith("# 입력 파일 20개")
 
     assert subprocess.run(["bash", str(script), "--all"], capture_output=True).returncode == 1

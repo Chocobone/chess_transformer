@@ -25,16 +25,16 @@ def legal_action_tokens(fens: list[str]) -> tuple[torch.Tensor, torch.Tensor, to
 
 
 def pad_by_owner(values: torch.Tensor, owner: torch.Tensor, fill: float = 0.0) -> tuple[torch.Tensor, torch.Tensor]:
-    """한 줄로 편 values[M]을 국면별로 묶어 [B, A_max]로 만든다. mask[B, A_max]는 실제 수의 위치다.
+    """한 줄로 편 values[M, ...]을 국면별로 묶어 [B, A_max, ...]로 만든다. mask[B, A_max]는 실제 수의 위치다.
 
     owner는 0부터 시작해 오름차순으로 이어져 있어야 한다 (`legal_action_tokens`의 출력 형태).
     """
     counts = torch.bincount(owner)
     starts = torch.cumsum(counts, dim=0) - counts
     slot = torch.arange(len(owner), device=owner.device) - starts[owner]
-    padded = values.new_full((len(counts), int(counts.max())), fill)
+    padded = values.new_full((len(counts), int(counts.max()), *values.shape[1:]), fill)
     padded[owner, slot] = values
-    mask = torch.zeros_like(padded, dtype=torch.bool)
+    mask = torch.zeros(padded.shape[:2], dtype=torch.bool, device=padded.device)
     mask[owner, slot] = True
     return padded, mask
 

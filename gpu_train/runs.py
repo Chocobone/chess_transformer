@@ -1,4 +1,4 @@
-"""학습 정의 R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke, 270M 정의. 학습 ID를 `src.train.train` 명령으로 바꾼다.
+"""학습 정의 R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke·smoke_alpha, 270M 정의. 학습 ID를 `src.train.train` 명령으로 바꾼다.
 
 설정은 기준 문서 `mydocs/tech/evaluation_criteria.md` 8.1절을 따른다.
 270M 정의(`*_270M`)는 기준 문서 밖의 보조 실험이다 (Task #14). 136M 짝과 베이스·합법수 한도만 다르다.
@@ -18,6 +18,9 @@ from dataclasses import dataclass
 OUT_ROOT = "runs/gpu"
 BASE_136M = "base_model/136M.pt"
 BASE_270M = "base_model/270M.pt"
+# 스타일 항 가중치. 기준 문서 6.2절에 고정한 값 (Task #16, 2026-12-14). 세 기사 중앙값이다
+A1 = 2.53933  # r = 0.3
+A2 = 8.46444  # r = 1.0
 # A2000(6 GB)에서 270M 학습의 합법수 한도. 한도는 기울기 누적 단위만 바꾸고 학습 결과는 같다 (학습 가이드 6절)
 MAX_MOVES_270M = 48
 
@@ -36,6 +39,9 @@ COMMON: tuple[tuple[str, str], ...] = (
     ("--checkpoint-every", "200"),
     ("--num-workers", "2"),
 )
+
+
+SMOKE_EXTRA = ("--max-steps", "50", "--eval-every", "25", "--eval-positions", "500")
 
 
 @dataclass(frozen=True)
@@ -59,21 +65,23 @@ RUNS: dict[str, Run] = {run.run_id: run for run in (
     Run("R1s0", "tal", 0.0, seed=0, role="α = 0, seed 0. R1과 잡음 바닥 쌍"),
     Run("R2s0", "smyslov", 0.0, seed=0, role="α = 0, seed 0. R2와 잡음 바닥 쌍"),
     Run("R8s0", "karpov", 0.0, seed=0, role="α = 0, seed 0. R8과 잡음 바닥 쌍"),
-    Run("R3", "tal", None, role="α = a₁"),
-    Run("R4", "tal", None, role="α = a₂ (주 결과)"),
-    Run("R5", "smyslov", None, role="α = a₁"),
-    Run("R6", "smyslov", None, role="α = a₂ (주 결과)"),
-    Run("R9", "karpov", None, role="α = a₁"),
-    Run("R10", "karpov", None, role="α = a₂ (주 결과)"),
-    Run("R7", "tal", None, lam=0.0, role="α = a₂, λ = 0. 기력 항 ablation"),
+    Run("R3", "tal", A1, role="α = a₁"),
+    Run("R4", "tal", A2, role="α = a₂ (주 결과)"),
+    Run("R5", "smyslov", A1, role="α = a₁"),
+    Run("R6", "smyslov", A2, role="α = a₂ (주 결과)"),
+    Run("R9", "karpov", A1, role="α = a₁"),
+    Run("R10", "karpov", A2, role="α = a₂ (주 결과)"),
+    Run("R7", "tal", A2, lam=0.0, role="α = a₂, λ = 0. 기력 항 ablation"),
     Run("smoke", "tal", 0.0, role="서버 확인용 50 갱신",
-        extra=("--max-steps", "50", "--eval-every", "25", "--eval-positions", "500")),
+        extra=SMOKE_EXTRA),
+    # α > 0 서버 확인·메모리 실측용 (Task #18). R4와 갱신 수·평가 설정만 다르다
+    Run("smoke_alpha", "tal", A2, role="α = a₂ 서버 확인용 50 갱신", extra=SMOKE_EXTRA),
     # 270M 보조 실험 (Task #14). 짝인 136M 정의와 베이스·합법수 한도만 다르다
     Run("R1_270M", "tal", 0.0, role="270M, α = 0. R1의 270M 짝", base=BASE_270M, max_moves=MAX_MOVES_270M),
     Run("R2_270M", "smyslov", 0.0, role="270M, α = 0. R2의 270M 짝", base=BASE_270M, max_moves=MAX_MOVES_270M),
     Run("R8_270M", "karpov", 0.0, role="270M, α = 0. R8의 270M 짝", base=BASE_270M, max_moves=MAX_MOVES_270M),
     Run("smoke_270M", "tal", 0.0, role="270M 서버 확인·메모리 실측용 50 갱신", base=BASE_270M,
-        max_moves=MAX_MOVES_270M, extra=("--max-steps", "50", "--eval-every", "25", "--eval-positions", "500")),
+        max_moves=MAX_MOVES_270M, extra=SMOKE_EXTRA),
 )}
 
 

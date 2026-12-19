@@ -1,8 +1,8 @@
 #!/bin/bash
 # 서버로 옮길 입력 파일의 SHA-256 목록(gpu_train/inputs.sha256)을 만든다. 로컬에서 실행하고 결과를 커밋한다.
-# 사용: bash gpu_train/make_manifest.sh               (저장소 루트에서, 17개)
-#       bash gpu_train/make_manifest.sh --base-only   (270M 캐시를 빼고 14개. 서버에서 캐시를 만들기 전 업로드용)
-# 앞 13개(136M 입력)의 순서는 그대로 두고, 270M 입력은 그 뒤에 붙인다 (Task #14).
+# 사용: bash gpu_train/make_manifest.sh               (저장소 루트에서, 20개)
+#       bash gpu_train/make_manifest.sh --base-only   (270M 캐시와 특성 캐시를 빼고 14개. 서버에서 캐시를 만들기 전 업로드용)
+# 앞 13개(136M 입력)의 순서는 그대로 두고, 270M 입력(Task #14)과 스타일 특성 캐시(Task #16)를 그 뒤에 붙인다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,6 +23,9 @@ files+=(base_model/270M.pt)
 if [ $base_only = 0 ]; then
   for player in tal karpov smyslov; do
     files+=("data/processed/$player/base_q_270M.npz")
+  done
+  for player in tal karpov smyslov; do
+    files+=("data/processed/$player/features.npz")   # α > 0 학습과 a₁·a₂ 측정 (Task #16)
   done
 fi
 

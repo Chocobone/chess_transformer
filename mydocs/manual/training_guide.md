@@ -113,13 +113,29 @@ python -m src.train.train --player tal --base base_model/270M.pt --out runs/tal_
 | `--temperature` | 0.02 | 정책 π = softmax(q / T)의 T |
 | `--lam`, `--tau` | 1.0, 0.02 | 기력 항 가중치 λ, 허용 regret 밴드 τ |
 | `--gamma` | 0.0 | 모방 항 가중치 (1 − π_base(a*))^γ. 0이면 일반 교차엔트로피 |
-| `--alpha` | 0.0 | 스타일 항 가중치 (스타일 특성이 아직 없어 효과 없음) |
+| `--alpha` | 0.0 | 스타일 항 가중치. 0이 아니면 특성 캐시와 지문이 필요하다 (아래 "스타일 항") |
 | `--lr`, `--epochs` | 1e-4, 3 | AdamW, 선형 워밍업 후 코사인 감쇠 |
 | `--batch-positions` | 32 | 갱신 1회에 쓰는 국면 수 |
 | `--max-moves-per-forward` | 128 | 한 번에 순전파·역전파하는 합법수 수의 한도 |
 | `--eval-every` | 500 | 평가 주기 (갱신 횟수) |
 | `--checkpoint-every` | 200 | 재개용 체크포인트 저장 주기 (갱신 횟수). 평가 때는 항상 저장한다. 0이면 평가 때만 |
 | `--resume` | 꺼짐 | `--out`에 체크포인트가 있으면 이어서 돈다 (아래 "중단과 재개") |
+
+### 스타일 항 (`--alpha` ≠ 0, Task #16)
+
+손실은 L = L_imit + α · L_style + λ · L_strength이고, L_style = −Σ_a π(a|s) · w_p · f̃(s,a)다 (`src/train/losses.py`). α가 0이 아니면 다음 세 파일을 읽는다. 하나라도 없으면 학습을 시작하기 전에 멈춘다.
+
+| 파일 | 만드는 방법 | git |
+|---|---|---|
+| `{data_dir}/features.npz` | `scripts/label_features.py label` → `merge` (정규화 전 특성 4성분, 합법수 순서는 q 캐시와 같다) | 아니오 (서버는 `fetch_inputs.sh`로 받는다) |
+| `style/norm.json` | `python -m src.style.norm` (세 기사 train의 μ, σ) | 예 |
+| `style/w_{기사}.json` | `python -m src.style.fit` (기사 지문 w_p, train만 사용) | 예 |
+
+- **검사**: 지문 파일에 적힌 특성·norm 파일의 SHA-256이 지금 파일과 다르면 멈춘다. 지문을 다시 추정하지 않고 특성이나 norm만 바꾼 경우를 막는다.
+- **설정과 재개**: α ≠ 0이면 `config.json`에 `style_sha256`(features, norm, w)과 `w_p`가 들어간다. `--resume` 때 세 파일 중 하나라도 바뀌었으면 거부한다. α = 0의 설정 키는 스타일 항 이전과 같아서 기존 체크포인트를 그대로 잇는다.
+- **val**: 학습 중 평가(`evaluate`)는 스타일 지표를 내지 않는다. 데이터셋은 train에만 특성을 붙인다.
+- **메모리**: 특성은 국면당 합법수 × 4개(float32)라 GPU 메모리에 거의 영향이 없다. CPU에서 136M을 float32로 돌릴 때는 `--max-moves-per-forward 32`로 Docker 7.8 GiB 안에 들었다(최대 5.84 GiB, 128에서는 메모리 부족).
+- **α 값**: a₁·a₂는 `scripts/measure_alpha.py`로 학습 시작 시점의 기울기 비에서 정한다 (기준 문서 6.2절, `gpu_train/README.md` 9절).
 
 ### GPU 메모리와 `--max-moves-per-forward`
 
@@ -177,6 +193,24 @@ RTX 4070 Ti 12GB(WSL2) 기준이다. `--eval-every 1000`, 나머지는 기본값
 - 평가 지연이 없으면 136M 본 학습은 3.1~3.6시간이다.
 - 기본값 표의 `--eval-every`는 500이지만, 136M 본 학습에서는 평가 시간을 줄이려고 1000을 썼다.
 - val imitation 개선의 약 70%가 첫 1,000 갱신에서, 99% 이상이 2 epoch 안에서 났다. 세 기사의 결과 종합은 `mydocs/tech/adapters_136M_summary.md`에 있다.
+
+### 136M α > 0 학습 실측 (Task #18)
+
+GPU 서버 RTX A2000 6 GB 기준이다. `--eval-every 1000`, `expandable_segments:True`이고, α = 0(R1·R2·R8)도 같은 GPU의 값이다.
+
+| | 탈 | 스미슬로프 | 카르포프 |
+|---|---|---|---|
+| 갱신 수 (α와 관계없이 같다) | 7,455 | 8,736 | 9,039 |
+| 학습 시간, α = 0 | 7.73시간 | 9.08시간 | 9.80시간 |
+| 학습 시간, a₁ = 2.53933 | 7.67시간 | 9.12시간 | 9.88시간 |
+| 학습 시간, a₂ = 8.46444 | 7.65시간 (λ = 0: 7.67시간) | 9.14시간 | 9.84시간 |
+| 처리량 중앙값, α > 0 | 10.5 국면/초 | 10.8 | 10.7~10.8 |
+
+- **스타일 항은 시간과 메모리를 거의 늘리지 않는다.** 시간 차이는 1% 안팎이고, `max_memory_gib`는 7회 모두 4.57, GPU 전체 최대는 4,978~5,020 MiB다.
+- 학습 시간은 `log.jsonl`의 마지막 `elapsed`다. 입력 확인 등을 더한 작업 전체 시간은 이보다 길다 (7회 합계 61.0시간, 작업 전체 약 62.7시간).
+- α > 0이면 `loss`가 음수일 수 있다. α · L_style이 음수라서이며 오류가 아니다.
+- 끝난 학습은 `python -m gpu_train.check_run <ID>`로 대조한다 (`gpu_train/README.md` 9절).
+- 학습별 기록: `mydocs/test_result/task_m100_18_test.md`
 
 ### 저장물 (`--out` 폴더)
 

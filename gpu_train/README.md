@@ -25,7 +25,7 @@ mydocs/test_result/에 정리
 
 | 파일 | 하는 일 |
 |---|---|
-| `runs.py` | 학습 ID(R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke, 270M용 R1_270M·R2_270M·R8_270M·smoke_270M)별 설정. `python -m gpu_train.runs list`로 목록을 본다 |
+| `runs.py` | 학습 ID(R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke, α > 0 확인용 smoke_alpha, 270M용 R1_270M·R2_270M·R8_270M·smoke_270M)별 설정. `python -m gpu_train.runs list`로 목록을 본다 |
 | `inputs.sha256`, `check_inputs.sh` | 입력 20개의 SHA-256과 확인 스크립트 (136M 13개 + 270M 4개 + 특성 캐시 3개) |
 | `make_manifest.sh` | `inputs.sha256`을 다시 만든다 (입력을 바꿨을 때만, 로컬에서) |
 | `inputs.hf` | 입력을 받을 Hugging Face 저장소 ID와 고정 커밋 해시 |
@@ -37,6 +37,7 @@ mydocs/test_result/에 정리
 | `submit.sh` | 학습 하나를 sbatch로 제출한다 |
 | `train.sbatch` | 작업 본문: 입력 확인, 기록, 학습, 재시도, 다음 작업 이어서 제출 |
 | `collect.sh` | 결과를 tar.gz 하나로 묶는다 |
+| `check_run.py` | 끝난 학습 폴더를 학습 정의와 대조한다 (9절 학습 폴더 대조) |
 | `eval_adapter.py` | 학습 폴더 하나의 어댑터로 val 전체를 다시 재서 `log.jsonl`의 마지막 eval·baseline과 비교한다 (9절 재평가) |
 | `submit_eval.sh`, `eval.sbatch` | 학습 폴더 여러 개의 재평가를 sbatch 작업 하나로 제출한다 |
 | `submit_dump.sh`, `dump.sbatch` | 학습 폴더 여러 개의 모델 출력 덤프(`src/eval/dump.py`)를 sbatch 작업 하나로 제출한다 (9절 덤프) |
@@ -215,9 +216,30 @@ cat runs/gpu/logs/smoke_*.out         # 끝나면
 
 smoke를 다시 돌리려면 `runs/gpu/smoke/`를 지운다. `DONE`이 있으면 작업이 바로 끝난다.
 
+### smoke_alpha (스타일 항이 켜진 학습 확인, Task #18)
+
+R4와 같은 설정(탈, α = a₂ = 8.46444)으로 50 갱신을 돈다. α > 0 학습을 새 환경에서 처음 돌리기 전에 실행한다.
+
+```bash
+bash gpu_train/submit.sh smoke_alpha
+python -m gpu_train.check_run smoke_alpha      # 끝나면 (학습용 conda 환경)
+```
+
+- baseline은 위 기준값과 같아야 한다 (베이스 평가라 α와 관계없다). train 기록의 `style`은 0이 아니어야 한다.
+- 서버 실측 (RTX A2000): 50 갱신 237.91초(α = 0의 0.99배), `max_memory_gib` 4.57, GPU 전체 최대 4,958 MiB.
+
 ## 7. 본 학습
 
-지금 실행할 수 있는 것은 R1(탈)·R2(스미슬로프)·R8(카르포프), α = 0, seed 1과, 그 seed 0 대조군 R1s0·R2s0·R8s0이다. R3~R7, R9, R10은 α가 정해지기 전에는 제출을 거부한다 (11절).
+R1~R10과 seed 0 대조군 R1s0·R2s0·R8s0을 모두 실행할 수 있다.
+
+| α | 탈 | 스미슬로프 | 카르포프 |
+|---|---|---|---|
+| 0 | R1 (seed 0: R1s0) | R2 (seed 0: R2s0) | R8 (seed 0: R8s0) |
+| a₁ = 2.53933 | R3 | R5 | R9 |
+| a₂ = 8.46444 (주 결과) | R4 | R6 | R10 |
+| a₂, λ = 0 (기력 항 ablation) | R7 | | |
+
+- α > 0 학습은 특성 캐시(`features.npz`, 5절 입력)와 `style/`의 지문 파일도 읽는다 (학습 가이드 "스타일 항")
 
 - R1s0·R2s0·R8s0은 대응하는 R1·R2·R8과 seed(0)만 다르다. 잡음 바닥(기준 문서 4.3절 B3) 쌍으로 쓴다 (Task #11). 기존 seed 0 어댑터 `runs/{player}_136M/`은 Task #5 수정 전 코드로 로컬에서 학습한 것이라 쓰지 않는다
 
@@ -229,9 +251,10 @@ bash gpu_train/submit.sh R8
 bash gpu_train/submit.sh R1s0         # seed 0 대조군. R2s0, R8s0도 같은 방식
 ```
 
-- 세 학습은 출력 폴더와 데이터가 서로 달라 동시에 제출해도 된다. 각각 GPU 1개를 쓴다. GPU 할당이 빠듯하면 하나씩 제출한다.
+- 학습마다 출력 폴더가 서로 달라 동시에 제출해도 된다. 각각 GPU 1개를 쓴다. GPU 할당이 빠듯하면 하나씩 제출한다.
 - 학습 1회는 로컬 RTX 4070 Ti 기준 약 3.1~3.6시간이다 (7,455~9,039 갱신, 평가 1회 약 3분 × 8~10회). 서버 GPU에 따라 다르다. smoke의 `positions_per_sec`로 짐작한다 (로컬은 약 25).
   - 서버 실측 (RTX A2000 6 GB, Task #11): 탈 7시간 56분, 스미슬로프 9시간 19분, 카르포프 10시간 4분. 처리량 약 10.5~10.8국면/초, 평가 1회 12~16분, GPU 전체 최대 5,020 MiB. 결과는 `mydocs/test_result/task_m100_11_test.md`
+  - α > 0 (RTX A2000, Task #18의 7회): 탈 7시간 51~52분, 스미슬로프 9시간 22~29분, 카르포프 10시간 6~9분. 메모리와 처리량도 α = 0과 같은 수준이다 (학습 가이드 6절). 결과는 `mydocs/test_result/task_m100_18_test.md`
 - **`SBATCH_TIME`이 학습 시간보다 짧아도 된다.** 작업은 시작할 때 같은 학습의 다음 작업을 `--dependency=afterany`로 예약해 둔다. 시간 제한으로 끊기면 다음 작업이 체크포인트에서 이어 간다.
   - 체크포인트는 200 갱신(로컬 약 4~5분)마다 저장된다. 끊길 때마다 최대 그만큼과 시작 시간을 잃는다.
   - 학습이 끝나면 예약해 둔 다음 작업을 취소한다.
@@ -273,6 +296,23 @@ sacct --name=R1 --format=JobID,State,Elapsed,ExitCode,NodeList
 - 처음부터 다시 하려면 `runs/gpu/R1/`을 지우고 제출한다.
 
 ## 9. 결과 회수
+
+### 학습 폴더 대조 (`check_run`, Task #18)
+
+학습이 끝나면 먼저 서버에서, 폴더를 가져온 뒤 로컬에서 한 번 더 실행한다.
+
+```bash
+git log -1 --oneline
+git status --short gpu_train style src         # 학습 정의를 바꾼 미커밋 변경이 없는지
+python -m gpu_train.check_run R4; echo "종료 코드 $?"
+```
+
+- torch와 numpy가 필요하다. 서버에서는 학습용 conda 환경에서, 로컬에서는 개발 컨테이너(`chess-transformer-dev`)에서 실행한다. GPU는 필요 없다.
+- 확인하는 것: `config.json`의 설정, 스타일 입력의 SHA-256과 w_p, `DONE`, 마지막 갱신 번호, train 기록의 값이 모두 유한한지. 판정 지표는 내지 않는다.
+- 종료 코드: 0 통과, 1 불일치, 2 폴더나 파일이 없음. 다른 폴더는 `--dir`로 준다.
+- 학습이 끝나기 전에는 `DONE`이 없다는 불일치가 나온다.
+
+### 묶기
 
 서버에서:
 
@@ -543,7 +583,7 @@ cat runs/gpu/logs/alpha_*.out             # 끝에 "a₁ = …, a₂ = … (세 
 | `conda 환경 chess-train 활성화 실패` | `CONDA_SH` 경로가 틀렸거나 환경을 아직 만들지 않았다. `setup_env.sh`를 먼저 실행한다 |
 | `site.env의 REPO_DIR(…)가 이 저장소(…)와 다르다` | `REPO_DIR`를 `pwd -P` 값으로 고친다 |
 | `이미 대기 중이거나 실행 중이다` | 같은 학습이 이미 있다. `squeue -u $USER`로 확인한다 |
-| `R3의 α가 아직 없다` | α가 정해지지 않은 학습이다 (11절) |
+| `…의 α가 아직 없다` | `runs.py`에서 α가 `None`인 학습이다 (11절). 지금 정의에는 없다. R3~R10에서 나오면 서버 코드가 오래된 것이니 `git pull`한다 (학습이 돌고 있지 않을 때) |
 | 작업이 `PD`에서 움직이지 않음 | `squeue`의 사유(`Resources`, `Priority`, `QOSMaxJobsPerUserLimit` 등)를 본다. 파티션·QoS·`SBATCH_TIME` 한도를 확인한다 |
 | `다음 작업 예약 실패` | 이 서버가 작업 안에서의 제출을 막았을 수 있다. 작업 출력의 sbatch 오류를 본다. 막혀 있으면 `SBATCH_TIME`을 학습 1회보다 길게 잡거나, 끊길 때마다 `submit.sh`로 다시 제출한다 |
 | `앞 작업 동안 체크포인트가 전진하지 않았다` | 앞 작업이 체크포인트를 남기기 전에 끝났다. 앞 작업의 출력과 기록에서 이유를 찾는다. 예: 시작 직후 오류, `SBATCH_TIME`이 너무 짧음. 고친 뒤 다시 제출한다 |
@@ -555,12 +595,12 @@ cat runs/gpu/logs/alpha_*.out             # 끝에 "a₁ = …, a₂ = … (세 
 | `CUDA error: … unspecified launch failure` 등 학습 도중 오류 | 자동으로 다시 시도한다 (7절). 되풀이되면 작업 출력의 오류 전문을 결과 기록에 남긴다 |
 | 처리량이 갑자기 수십 배 느려짐 | GPU 메모리가 넘친 상태일 수 있다. `gpu_{ID}.log`의 메모리를 본다 (학습 가이드 6절) |
 
-## 11. R3~R10 추가와 입력 갱신
+## 11. 학습 추가와 입력 갱신
 
-α 값(a₁, a₂)은 스타일 특성 이슈에서 정한다 (기준 문서 6.2절). 정해지면 로컬에서 다음을 하고 `devel`에 올린 뒤, 서버에서 `git pull`해서 제출한다.
+R3~R7, R9, R10의 α는 Task #18에서 `runs.py`에 넣었다 (`A1` = 2.53933, `A2` = 8.46444, 기준 문서 6.2절). 학습을 더할 때는 로컬에서 다음을 하고 `devel`에 올린 뒤, 서버에서 `git pull`해서 제출한다.
 
-1. `gpu_train/runs.py`의 `RUNS`에서 그 학습의 `None`을 α 값으로 바꾼다. 특성 학습에 옵션이 더 필요하면 `extra`에 넣는다.
-2. `tests/test_gpu_train.py`를 맞춘다. 그 ID를 `PENDING`에서 빼고, 기대 설정을 검사하는 테스트를 더한다.
+1. `gpu_train/runs.py`의 `RUNS`에 학습을 더한다. α를 아직 정하지 않았으면 `None`으로 두면 제출이 거부된다. 옵션이 더 필요하면 `extra`에 넣는다.
+2. `tests/test_gpu_train.py`에 기대 설정을 검사하는 테스트를 더한다.
 3. `pytest`가 통과하는지 본다.
 4. 서버에서 `python -m gpu_train.runs list`로 "가능"이 됐는지 확인하고 제출한다.
 

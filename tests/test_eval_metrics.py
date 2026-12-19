@@ -259,6 +259,67 @@ def test_judge_end_to_end(tmp_path, capsys):
     assert text in capsys.readouterr().out
 
 
+def star_data():
+    """make_data에 α > 0 어댑터 T·K·S를 더한다. 자기 val에서만 α = 0 어댑터보다 확신이 크다."""
+    data = make_data()
+    extra = policies(data.player, [(0.95, 0.04, 0.01)] * 3, [(0.1, 0.8, 0.1)] * 3)
+    for i, name in enumerate(STAR):
+        data.log_pi[name] = extra[i]
+    return data
+
+
+STAR = ["T", "K", "S"]
+
+
+def test_b3_uses_alpha0_noise_for_star_adapters():
+    data = star_data()
+    result = metrics.b2_b3(data, STAR, SEED0, N_BOOT, list(MAIN))
+    alpha0 = metrics.b2_b3(data, list(MAIN), SEED0, N_BOOT)
+    assert [v["pair"] for v in result["noise"].values()] == [f"{s}-{m}" for s, m in zip(SEED0, MAIN)]
+    for star, zero in zip(STAR, MAIN):  # 잡음은 α = 0 판정의 잡음과 같다
+        assert {k: result["noise"][star][k] for k in ("value", "low", "high")} == \
+            {k: alpha0["noise"][zero][k] for k in ("value", "low", "high")}
+    noise = max(result["noise"][m]["value"] for m in ("T", "K"))
+    assert np.isclose(result["margins"]["T-K"]["all"]["value"], result["pairs"]["T-K"]["d"]["value"] - noise)
+    assert metrics.b2_b3(data, list(MAIN), SEED0, N_BOOT, list(MAIN)) == alpha0
+
+
+def test_b10_supplement_by_hand():
+    data = star_data()
+    same = metrics.b10_supplement(data, list(MAIN), list(MAIN), N_BOOT)
+    for pair in same["diff"].values():
+        assert all(v["value"] == v["low"] == v["high"] == 0 for v in pair.values())
+    # 탈의 대국 절반에서 α = 0 어댑터가 카르포프 쪽 우도가 높게 뒤집는다 → 탈 재현율 0.5, 카르포프 1.0
+    rows = np.repeat((data.player == 0) & (data.game % 2 == 0), MOVES)
+    zero, other = data.log_pi[MAIN[0]].copy(), data.log_pi[MAIN[1]].copy()
+    zero[rows], other[rows] = data.log_pi[MAIN[1]][rows], data.log_pi[MAIN[0]][rows]
+    data.log_pi[MAIN[0]], data.log_pi[MAIN[1]] = zero, other
+    result = metrics.b10_supplement(data, STAR, list(MAIN), N_BOOT)
+    half = len(np.unique(data.game[data.game % 2 == 0])) / len(np.unique(data.game))
+    assert np.isclose(result["diff"]["T-K"]["T"]["value"], half) and result["diff"]["T-K"]["K"]["value"] == 0
+    assert 0 <= result["diff"]["T-K"]["T"]["low"] < half < result["diff"]["T-K"]["T"]["high"] <= 1
+    assert np.isclose(result["mean"]["T-K"]["baseline"]["value"], (1 - half + 1) / 2)
+    assert result["mean"]["T-K"]["adapter"]["value"] == 1
+
+
+def test_judge_star_reports_alpha0_comparison(tmp_path):
+    data = star_data()
+    write_dump(tmp_path / "dump", data)
+    for name, player in zip(STAR, ("tal", "karpov", "smyslov")):
+        np.savez(tmp_path / "dump" / f"{name}.npz", log_pi=data.log_pi[name])
+        (tmp_path / "dump" / f"{name}.json").write_text(json.dumps(
+            {"model": name, "player": player, "adapter_sha256": "0" * 64, "environment": {}, "pass": True}))
+    assert main([str(tmp_path / "dump"), "--main", ",".join(STAR), "--noise", ",".join(MAIN), "--out",
+                 str(tmp_path / "judge"), "--n-boot", "200", "--bundle-repeats", "2"]) == 0
+    result = json.loads((tmp_path / "judge" / "results.json").read_text(encoding="utf-8"))
+    assert result["main"] == STAR and result["noise"] == list(MAIN)
+    assert result["A_vs_alpha0"]["tal"]["A1"]["all"]["imitation"]["value"] < 0
+    assert "B10 보조 보고" in (tmp_path / "judge" / "report.md").read_text(encoding="utf-8")
+    # 잡음 쌍의 기사 자리가 다르면 거부한다
+    assert main([str(tmp_path / "dump"), "--main", ",".join(STAR), "--noise", ",".join(MAIN[::-1]), "--out",
+                 str(tmp_path / "no"), "--n-boot", "10"]) == 2
+
+
 def test_judge_combines_failures(tmp_path):
     write_dump(tmp_path / "dump", make_data(identical=True))
     result = judge(tmp_path / "dump", n_boot=N_BOOT, bundle_repeats=5)

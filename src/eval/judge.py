@@ -2,7 +2,10 @@
 
     python -m src.eval.judge runs/gpu/dump --out runs/gpu/judge
 
-판정 대상은 기사별 seed 1 어댑터(--main)이고, seed 0 어댑터(--seed0)는 B3의 잡음 바닥에 쓴다.
+    python -m src.eval.judge runs/gpu/dump --main R4,R10,R6 --noise R1,R8,R2 --out runs/eval/task19/star/judge
+
+판정 대상은 기사별 어댑터(--main)이고, seed 0 어댑터(--seed0)는 B3의 잡음 바닥에 쓴다.
+α > 0 어댑터를 판정할 때는 잡음 바닥의 seed 1 쪽(--noise)을 α = 0 어댑터로 준다. 이때 α = 0 대비 A 값과 B10 보조 보고도 낸다.
 seed 0 어댑터의 A·B10·C3 값은 참고로 함께 내고 판정하지 않는다.
 덤프의 학습 기록 대조({모델 ID}.json)가 통과하지 않은 모델이 있으면 판정하지 않는다 (종료 코드 2).
 
@@ -58,9 +61,9 @@ def load_data(dump: Path, models: list[str]) -> tuple[metrics.Data, dict, dict]:
     return data, settings, records
 
 
-def check_roles(records: dict, main: list[str], seed0: list[str]) -> None:
+def check_roles(records: dict, *roles: list[str]) -> None:
     for i, player in enumerate(PLAYER_ORDER):
-        for model in (main[i], seed0[i]):
+        for model in (role[i] for role in roles):
             if records[model]["player"] != player:
                 raise DumpError(f"{model}의 기사는 {records[model]['player']}인데 {player} 자리에 있다")
 
@@ -94,15 +97,17 @@ def combine_b(b3: str, b10: str) -> str:
 
 
 def judge(dump: Path, main: list[str] = MAIN, seed0: list[str] = SEED0, n_boot: int = stats.N_BOOT,
-          bundle_repeats: int = 1000) -> dict:
+          bundle_repeats: int = 1000, noise: list[str] | None = None) -> dict:
     main, seed0 = list(main), list(seed0)
-    data, settings, records = load_data(dump, main + seed0)
-    check_roles(records, main, seed0)
+    noise = list(noise) if noise else main
+    models = list(dict.fromkeys(main + noise + seed0))
+    data, settings, records = load_data(dump, models)
+    check_roles(records, main, noise, seed0)
 
-    result = {"dump": str(dump), "settings": settings, "n_boot": n_boot, "main": main, "seed0": seed0,
+    result = {"dump": str(dump), "settings": settings, "n_boot": n_boot, "main": main, "seed0": seed0, "noise": noise,
               "positions": int(len(data.target)), "games": int(data.games(np.ones(len(data.target), bool))[1]),
               "dump_records": {m: {k: records[m][k] for k in ("adapter_sha256", "environment", "pass")}
-                               for m in main + seed0},
+                               for m in models},
               "A": {}, "C3": {}}
     for i, player in enumerate(PLAYER_ORDER):
         entry = {}
@@ -117,7 +122,7 @@ def judge(dump: Path, main: list[str] = MAIN, seed0: list[str] = SEED0, n_boot: 
         result["C3"][player] = c3
     result["A_verdict"] = combine_a(result["A"])
 
-    result["B2_B3"] = metrics.b2_b3(data, main, seed0, n_boot)
+    result["B2_B3"] = metrics.b2_b3(data, main, seed0, n_boot, noise)
     result["B10"] = metrics.b10_metrics(data, main, n_boot, bundle_repeats=bundle_repeats)
     result["B10_all_ply"] = metrics.b10_metrics(data, main, n_boot, min_ply=0, bundles=(),
                                                 bundle_repeats=bundle_repeats)
@@ -125,6 +130,10 @@ def judge(dump: Path, main: list[str] = MAIN, seed0: list[str] = SEED0, n_boot: 
     result["B_verdict"] = combine_b(result["B2_B3"]["B3"], result["B10"]["B10"])
     if result["B2_B3"]["B3"] == "판정 보류":
         result["B_note"] = "B3 판정 보류: B 전체를 판정 보류로 두고 나머지 지표는 보고만 한다 (4.3절)"
+    if noise != main:
+        result["A_vs_alpha0"] = {p: metrics.a_metrics(data, i, main[i], n_boot, reference=noise[i])
+                                 for i, p in enumerate(PLAYER_ORDER)}
+        result["B10_supplement"] = metrics.b10_supplement(data, main, noise, n_boot)
     result["B1"] = metrics.b1_metrics(data, main)
     result["B11"] = metrics.b11_metrics(data, main)
     result["C3_verdict"] = {p: result["C3"][p]["verdict"] for p in PLAYER_ORDER}
@@ -144,7 +153,7 @@ def report(result: dict) -> str:
     lines = [f"# 특성 없는 평가 결과", "",
              f"- 덤프 `{result['dump']}`, S_val {result['positions']}국면 {result['games']}국, "
              f"부트스트랩 {result['n_boot']}회",
-             f"- 판정 대상 {', '.join(main)}, 잡음 바닥 {', '.join(seed0)}", "",
+             f"- 판정 대상 {', '.join(main)}, 잡음 바닥 " + ", ".join(v["pair"] for v in result["B2_B3"]["noise"].values()), "",
              "## 판정 요약", "",
              "| 항목 | 판정 |", "|---|---|",
              f"| 특성 없는 A (A1~A3) | {result['A_verdict']} |",
@@ -206,6 +215,19 @@ def report(result: dict) -> str:
         lines.append(f"| {title} | " + " | ".join(f"{rec[m]['value']:.3f}" for m in models) +
                      f" | {result[key]['three_way']} |")
 
+    if "B10_supplement" in result:
+        extra = result["B10_supplement"]
+        lines += ["", "| B10 보조 보고 (판정 안 함) | α = 0 대비 재현율 차이 | 두 기사 평균 α = 0 | 두 기사 평균 판정 대상 |",
+                  "|---|---|---|---|"]
+        for key, pair in extra["diff"].items():
+            mean = extra["mean"][key]
+            lines.append(f"| {key} | " + "; ".join(f"{m} {fmt(v, 3)}" for m, v in pair.items()) +
+                         f" | {fmt(mean['baseline'], 3)} | {fmt(mean['adapter'], 3)} |")
+        lines += ["", "| α = 0 어댑터 대비 (판정 안 함) | Δtop1 | Δimitation |", "|---|---|---|"]
+        for p, n in zip(PLAYER_ORDER, names):
+            a = result["A_vs_alpha0"][p]["A1"]["all"]
+            lines.append(f"| {n} | {fmt(a['top1'])} | {fmt(a['imitation'])} |")
+
     b1 = result["B1"]
     lines += ["", "## B1 교차 평가 (보고)", ""]
     for part, title in (("all", "전체"), ("ply20", "ply ≥ 20")):
@@ -241,6 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", type=Path, default=Path("runs/gpu/judge"))
     parser.add_argument("--main", default=",".join(MAIN), help="기사별 판정 대상 (탈,카르포프,스미슬로프 순)")
     parser.add_argument("--seed0", default=",".join(SEED0), help="기사별 seed 0 어댑터 (같은 순서)")
+    parser.add_argument("--noise", default=None, help="B3 잡음 쌍의 seed 1 어댑터 (없으면 --main과 같다)")
     parser.add_argument("--n-boot", type=int, default=stats.N_BOOT)
     parser.add_argument("--bundle-repeats", type=int, default=1000)
     return parser
@@ -249,7 +272,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = judge(args.dump, args.main.split(","), args.seed0.split(","), args.n_boot, args.bundle_repeats)
+        result = judge(args.dump, args.main.split(","), args.seed0.split(","), args.n_boot, args.bundle_repeats,
+                       args.noise.split(",") if args.noise else None)
     except DumpError as error:
         print(f"판정하지 않는다: {error}", file=sys.stderr)
         return 2

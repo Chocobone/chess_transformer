@@ -1,15 +1,17 @@
 """A5·A6 정의 확인 (기준 문서 3.3절, 구현 계획서 단계 6). α = 0 어댑터에서 f̃로 계산한다.
 
     python -m src.style.a56
+    python -m src.style.a56 --adapters R4,R10,R6 --out runs/eval/task19/star/a56.json
 
-기사 p의 val 국면에서 어댑터(그 기사의 α = 0 어댑터)와 베이스를 비교한다.
+기사 p의 val 국면에서 어댑터(기본은 그 기사의 α = 0 어댑터)와 베이스를 비교한다.
 
     A5  μ_m = 국면 평균 E_{π_m}[f̃(s,·)], μ_p = 국면 평균 f̃(s, a_p). ΔA5 = ‖μ_어댑터 − μ_p‖ − ‖μ_베이스 − μ_p‖
     A6  성분 k별 1차원 Wasserstein 거리 W_k(m) = W1({f̃_k(s, â_m)}, {f̃_k(s, a_p)}). ΔA6 = Σ_k W_k(어댑터) − Σ_k W_k(베이스)
 
 구간은 그 기사 val의 대국 단위 부트스트랩이다 (2.2절: 10,000회, seed 0, 백분위 95%). 반복마다 대국을 복원 추출하고,
 뽑힌 횟수를 그 대국 국면의 가중치로 쓴다. 전체와 ply ≥ 20을 함께 낸다 (2.4절).
-통과: 구간 상한 < 0, 실패: 구간 하한 > 0. α = 0 기준선이므로 판정이 아니라 기록이다.
+통과: 구간 상한 < 0, 실패: 구간 하한 > 0. α = 0 어댑터의 값은 기준선 기록이다.
+w_p 방향 투영 w_p · μ도 보고한다 (3.3절 정의 보충). 판정에는 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import numpy as np
 
 from src.eval import stats
 from src.players import PLAYERS
-from src.style.b6 import ADAPTERS, DUMP_DIR, STYLE_DIR, StyleDump, load
+from src.style.b6 import ADAPTERS, DUMP_DIR, STYLE_DIR, StyleDump, load, load_fingerprints
 from src.style.features import FEATURES
 
 OUT_PATH = STYLE_DIR / "a56_alpha0.json"
@@ -102,22 +104,36 @@ def scale_check(data: StyleDump) -> dict:
                             for k, name in enumerate(FEATURES)}}
 
 
+def projection(data: StyleDump, player: int, adapter: str, w: np.ndarray) -> dict:
+    """자기 val 국면 평균 f̃의 w_p 방향 투영: 베이스, 어댑터(π 기대값), 기사의 실제 수."""
+    own = data.player == player
+    return {name: float(value[own].mean(axis=0) @ w[player])
+            for name, value in (("base", data.expected("base")), ("adapter", data.expected(adapter)),
+                                ("actual", data.actual()))}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--dump", type=Path, default=DUMP_DIR)
     parser.add_argument("--out", type=Path, default=OUT_PATH)
     parser.add_argument("--n-boot", type=int, default=stats.N_BOOT)
+    parser.add_argument("--adapters", default=None, help="탈,카르포프,스미슬로프 순 (기본: α = 0 어댑터)")
     args = parser.parse_args()
+    adapters = dict(zip(PLAYERS, args.adapters.split(","), strict=True)) if args.adapters else ADAPTERS
+    if adapters != ADAPTERS and args.out == OUT_PATH:
+        parser.error("α = 0이 아닌 어댑터는 --out을 따로 준다 (style/a56_alpha0.json을 덮어쓰지 않는다)")
 
-    data = load(list(ADAPTERS.values()), args.dump)
-    result = {"n_boot": args.n_boot, "seed": stats.SEED, "adapters": ADAPTERS, "scale": scale_check(data),
+    data = load(list(adapters.values()), args.dump)
+    w = load_fingerprints()
+    result = {"n_boot": args.n_boot, "seed": stats.SEED, "adapters": adapters, "scale": scale_check(data),
               "players": {}}
     for p, name in enumerate(PLAYERS):
-        adapter = ADAPTERS[name]
+        adapter = adapters[name]
         result["players"][name] = {
             "all": compare(data, p, adapter, np.ones(len(data.player), bool), args.n_boot),
             "ply20": compare(data, p, adapter, data.ply >= MIN_PLY, args.n_boot),
         }
+        result.setdefault("projection", {})[name] = projection(data, p, adapter, w)
         for part, value in result["players"][name].items():
             print(f"{name} {adapter} {part}: 국면 {value['positions']}, 대국 {value['games']}, "
                   f"ΔA5 {value['a5']['value']:.4f} [{value['a5']['low']:.4f}, {value['a5']['high']:.4f}] "

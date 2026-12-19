@@ -131,6 +131,21 @@ def test_k_curve_resamples_whole_games(monkeypatch):
     assert repeated  # 복원 추출이라 두 번 이상 뽑히거나 빠지는 대국이 있다
 
 
+def test_judge_uses_curve_draws_and_thirds():
+    data = make_dump(positions=120, games=12, models=("A", "B", "C"))
+    adapters = {"tal": "A", "karpov": "B", "smyslov": "C"}
+    w = np.eye(3, F)
+    for own, model in enumerate("ABC"):
+        data.log_pi[model] = 5.0 * data.features[:, own]
+    result = b6.judge(data, w, adapters, k=10, n_boot=50)
+    curve = b6.k_curve(data, w, adapters, ks=(5, 10), n_boot=50)["10"]  # k 목록이 달라도 같은 뽑기
+    assert result["B6"] == "통과" and result["confusion"] == curve["confusion"]
+    assert all(result["adapters"][p]["interval"] == curve["adapters"][p]["interval"] for p in PLAYERS)
+    data.log_pi["C"] = data.log_pi["A"]  # 스미슬로프 어댑터가 탈처럼 둔다
+    result = b6.judge(data, w, adapters, k=10, n_boot=50)
+    assert result["adapters"]["smyslov"]["verdict"] == "실패" and result["B6"] == "실패"
+
+
 # --- 파일 읽기 ---
 
 def write_inputs(root, positions=8):
@@ -279,3 +294,20 @@ def test_compare_bootstrap_is_reproducible():
     for key in ("a5", "a6"):
         assert first[key]["low"] < first[key]["high"]  # 대국을 다시 뽑으므로 구간에 폭이 있다
     assert first == a56.compare(data, 2, "R1", np.ones(len(data.player), bool), n_boot=100)
+
+
+def test_projection_by_hand():
+    data = make_dump()
+    w = np.eye(3, F)
+    own = data.player == 1
+    result = a56.projection(data, 1, "R1", w)
+    assert np.isclose(result["actual"], data.actual()[own, 1].mean())
+    assert np.isclose(result["adapter"], data.expected("R1")[own, 1].mean())
+
+
+def test_alpha0_files_are_not_overwritten(monkeypatch):
+    import sys
+    for module, args in ((a56, ["--adapters", "R4,R10,R6"]), (b6, ["--judge", "R4,R10,R6"])):
+        monkeypatch.setattr(sys, "argv", ["x", *args])
+        with pytest.raises(SystemExit):
+            module.main()

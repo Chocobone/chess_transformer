@@ -150,12 +150,14 @@ def js_per_position(log_p: np.ndarray, log_q: np.ndarray, offsets: np.ndarray) -
     return np.add.reduceat(terms, offsets[:-1]) / np.log(2.0)
 
 
-def a_metrics(data: Data, player: int, adapter: str, n_boot: int = stats.N_BOOT) -> dict:
-    """A1·A2·A3 (3.3절). 기사 p의 val에서 어댑터와 베이스를 쌍대로 비교한다 (같은 뽑기 행렬)."""
+def a_metrics(data: Data, player: int, adapter: str, n_boot: int = stats.N_BOOT, reference: str = "base") -> dict:
+    """A1·A2·A3 (3.3절). 기사 p의 val에서 어댑터와 베이스를 쌍대로 비교한다 (같은 뽑기 행렬).
+
+    reference를 α = 0 어댑터로 바꾸면 같은 값을 α = 0 대비로 낸다 (3.1절, 보고용. 결과 키 이름은 그대로다)."""
     select = data.player == player
     groups, n = data.games(select)
     weights = stats.resample_weights(n, n_boot, np.random.default_rng(stats.SEED))
-    a, b = data.values(adapter), data.values("base")
+    a, b = data.values(adapter), data.values(reference)
     ply, new = data.ply[select], data.new[select]
     ones = np.ones(int(select.sum()))
 
@@ -197,17 +199,20 @@ def c3_metrics(data: Data, player: int, model: str, n_boot: int = stats.N_BOOT) 
     return out
 
 
-def b2_b3(data: Data, main: list[str], seed0: list[str], n_boot: int = stats.N_BOOT) -> dict:
+def b2_b3(data: Data, main: list[str], seed0: list[str], n_boot: int = stats.N_BOOT,
+          noise_main: list[str] | None = None) -> dict:
     """B2 정책 거리와 B3 잡음 바닥 (4.3절). S_val 전체, 기사별 층화 대국 부트스트랩 (해석 1).
 
-    main[i], seed0[i]는 기사 i의 seed 1 어댑터와 seed 0 어댑터다.
-    n_p = d(seed0_p, main_p), M(p, q) = d(p, q) − max(n_p, n_q)를 반복마다 계산한다.
+    main[i]는 기사 i의 판정 대상, seed0[i]와 noise_main[i]는 잡음 쌍(α = 0의 seed 0, seed 1)이다. noise_main이
+    없으면 main을 쓴다 (α = 0 판정). α > 0은 seed 반복이 없어 α = 0의 잡음을 쓴다 (4.3절 정정, 2026-12-19).
+    n_p = d(seed0_p, noise_main_p), M(p, q) = d(p, q) − max(n_p, n_q)를 반복마다 계산한다.
     """
+    noise_main = list(noise_main) if noise_main else list(main)
     everything = np.ones(len(data.target), dtype=bool)
     groups, n = data.games(everything)
     strata = [len(np.unique(data.game[data.player == i])) for i in range(len(main))]
     weights = stats.stratified_weights(strata, n_boot)
-    models = list(main) + list(seed0)
+    models = list(main) + [m for m in noise_main if m not in main] + list(seed0)
     late = (data.ply >= 20).astype(float)
     den_all = stats.group_sums(np.ones(len(data.target)), groups, n)
     den_late = stats.group_sums(late, groups, n)
@@ -226,7 +231,7 @@ def b2_b3(data: Data, main: list[str], seed0: list[str], n_boot: int = stats.N_B
                 "delta": float(delta.mean()), "delta_ply20": float(delta[late > 0].mean()),
             }
 
-    noise = {main[i]: boots[(seed0[i], main[i])] for i in range(len(main))}
+    noise = {main[i]: boots[(seed0[i], noise_main[i])] for i in range(len(main))}
     margins = {}
     for i, p in enumerate(main):
         for q in main[i + 1:]:
@@ -240,7 +245,7 @@ def b2_b3(data: Data, main: list[str], seed0: list[str], n_boot: int = stats.N_B
             margins[f"{p}-{q}"] = margin
     verdicts = [m["verdict"] for m in margins.values()]
     b3 = "통과" if all(v == "통과" for v in verdicts) else "실패" if "실패" in verdicts else "판정 보류"
-    noise_out = {p: {"pair": f"{seed0[i]}-{p}", **stats.interval(noise[p][0], noise[p][1]).as_dict()}
+    noise_out = {p: {"pair": f"{seed0[i]}-{noise_main[i]}", **stats.interval(noise[p][0], noise[p][1]).as_dict()}
                  for i, p in enumerate(main)}
     return {"pairs": pairs, "noise": noise_out, "margins": margins, "B3": b3}
 
@@ -310,6 +315,43 @@ def b10_metrics(data: Data, adapters: list[str], n_boot: int = stats.N_BOOT, min
         out["B10"] = "실패"
     else:
         out["B10"] = "통과" if out["three_way"] == "통과" and pairwise_pass else "판정 보류"
+    return out
+
+
+def b10_supplement(data: Data, adapters: list[str], baseline: list[str], n_boot: int = stats.N_BOOT,
+                   min_ply: int = 20) -> dict:
+    """B10 보조 보고 (4.3절 정정, Task #17). **판정에 쓰지 않는다.**
+
+    - diff: 쌍별 재현율의 (adapters − baseline) 차이. 같은 대국을 같은 뽑기로 다시 뽑는 쌍대 부트스트랩
+    - mean: 쌍별 두 기사 재현율의 평균. 두 기사의 대국은 따로 뽑는다 (`stratified_weights`). baseline과 adapters 각각
+    """
+    late = data.ply >= min_ply
+
+    def correct(p: int, own: str, other: str) -> np.ndarray:
+        select = (data.player == p) & late
+        groups, n = data.games(select)
+        a, b = (stats.group_sums(data.target_log_pi(m)[select], groups, n) for m in (own, other))
+        return (a > b).astype(float)
+
+    out = {"diff": {}, "mean": {}}
+    for p in range(len(adapters)):
+        for q in range(p + 1, len(adapters)):
+            key = f"{adapters[p]}-{adapters[q]}"
+            hits = {name: (correct(p, models[p], models[q]), correct(q, models[q], models[p]))
+                    for name, models in (("adapter", adapters), ("baseline", baseline))}
+            out["diff"][key] = {}
+            for side, player in enumerate((p, q)):
+                delta = hits["adapter"][side] - hits["baseline"][side]
+                weights = stats.resample_weights(len(delta), n_boot, np.random.default_rng(stats.SEED))
+                out["diff"][key][adapters[player]] = {
+                    "baseline": baseline[player], **stats.ratio_ci(delta, np.ones(len(delta)), weights).as_dict()}
+            n_p, n_q = len(hits["adapter"][0]), len(hits["adapter"][1])
+            weights = stats.stratified_weights([n_p, n_q], n_boot)
+            out["mean"][key] = {}
+            for name, (one, two) in hits.items():
+                value_p, boot_p = stats.boot_ratio(one, np.ones(n_p), weights[:, :n_p])
+                value_q, boot_q = stats.boot_ratio(two, np.ones(n_q), weights[:, n_p:])
+                out["mean"][key][name] = stats.interval((value_p + value_q) / 2, (boot_p + boot_q) / 2).as_dict()
     return out
 
 

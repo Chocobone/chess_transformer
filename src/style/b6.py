@@ -1,6 +1,7 @@
 """B6 지문 점수 혼동 행렬의 판정 k (기준 문서 4.4절, 구현 계획서 단계 6).
 
-    python -m src.style.b6
+    python -m src.style.b6                                                            (판정 k를 정한 곡선)
+    python -m src.style.b6 --judge R4,R10,R6 --out runs/eval/task19/star/b6.json      (판정 k = 25, 10,000회)
 
 모델 m이 국면 s에서 고른 수의 기사 q 점수 z_q(s) = w_q · (f̃(s, â_m) − E_{π_베이스}[f̃(s,·)])를 S_val(세 기사 val)
 전체에서 계산한다. 묶음 k국면의 점수 합 Z_q가 가장 큰 기사로 묶음을 분류하고, 어댑터의 기사로 분류된 비율이 재현율이다.
@@ -23,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.eval import stats
 from src.eval.metrics import segment_argmax
 from src.model.actions import MOVE_TO_ACTION
 from src.players import PLAYERS
@@ -38,6 +40,7 @@ KS = (10, 25, 50, 100)
 N_BOOT = 2000
 SEED = 0
 MAX_WIDTH = 0.1
+K = 25  # 판정 k (기준 문서 4.4절 정정, 2026-12-13)
 
 
 @dataclass
@@ -183,11 +186,35 @@ def choose_k(curve: dict, max_width: float = MAX_WIDTH) -> int | None:
     return max(passing) if passing else None
 
 
+def judge(data: StyleDump, w: np.ndarray, adapters: dict[str, str], k: int = K, n_boot: int = stats.N_BOOT) -> dict:
+    """B6 판정 (4.4절): 세 어댑터 모두 재현율 구간 하한 > 1/3이면 통과, 하나라도 상한 < 1/3이면 실패.
+
+    뽑기는 k 곡선과 같다 (층화 없음). 난수를 쓰는 순서가 k 목록과 관계없어 첫 2,000회는 곡선의 반복과 같다.
+    """
+    row = k_curve(data, w, adapters, ks=(k,), n_boot=n_boot)[str(k)]
+    for item in row["adapters"].values():
+        item["verdict"] = stats.verdict(stats.Interval(item["recall"], *item["interval"]), "above", 1 / 3)
+    verdicts = [item["verdict"] for item in row["adapters"].values()]
+    total = "통과" if all(v == "통과" for v in verdicts) else "실패" if "실패" in verdicts else "판정 보류"
+    return {"k": k, "n_boot": n_boot, "seed": SEED, **row, "B6": total}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--dump", type=Path, default=DUMP_DIR)
     parser.add_argument("--out", type=Path, default=OUT_PATH)
+    parser.add_argument("--judge", default=None, help="판정할 어댑터 (탈,카르포프,스미슬로프 순)")
     args = parser.parse_args()
+
+    if args.judge:
+        if args.out == OUT_PATH:
+            parser.error("--judge는 --out을 따로 준다 (style/b6_k.json을 덮어쓰지 않는다)")
+        adapters = dict(zip(PLAYERS, args.judge.split(","), strict=True))
+        result = judge(load(list(adapters.values()), args.dump), load_fingerprints(), adapters)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        print(json.dumps(result, ensure_ascii=False))
+        return
 
     data = load(list(ADAPTERS.values()), args.dump)
     w = load_fingerprints()

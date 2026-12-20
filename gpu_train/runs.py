@@ -1,6 +1,7 @@
 """학습 정의 R1~R10, seed 0 대조군 R1s0·R2s0·R8s0, smoke·smoke_alpha, 270M 정의. 학습 ID를 `src.train.train` 명령으로 바꾼다.
 
 설정은 기준 문서 `mydocs/tech/evaluation_criteria.md` 8.1절을 따른다.
+파일럿 P1~P6과 smoke_target은 스타일 항 v2다 (Task #20, `mydocs/tech/style_term_v2.md`). 학습 자료는 `data/split20/`이다.
 270M 정의(`*_270M`)는 기준 문서 밖의 보조 실험이다 (Task #14). 136M 짝과 베이스·합법수 한도만 다르다.
 작업 스크립트(`train.sbatch`)는 ID만 받고 인자는 모두 여기서 만든다.
 
@@ -21,6 +22,9 @@ BASE_270M = "base_model/270M.pt"
 # 스타일 항 가중치. 기준 문서 6.2절에 고정한 값 (Task #16, 2026-12-14). 세 기사 중앙값이다
 A1 = 2.53933  # r = 0.3
 A2 = 8.46444  # r = 1.0
+# 스타일 항 v2의 고정값 (설계 문서 5.3절)
+ETA, VMAX = "0.003", "2.53933"
+SPLIT20 = "data/split20"
 # A2000(6 GB)에서 270M 학습의 합법수 한도. 한도는 기울기 누적 단위만 바꾸고 학습 결과는 같다 (학습 가이드 6절)
 MAX_MOVES_270M = 48
 
@@ -42,6 +46,7 @@ COMMON: tuple[tuple[str, str], ...] = (
 
 
 SMOKE_EXTRA = ("--max-steps", "50", "--eval-every", "25", "--eval-positions", "500")
+PILOT_EXTRA = ("--epochs", "1")
 
 
 @dataclass(frozen=True)
@@ -55,6 +60,8 @@ class Run:
     extra: tuple[str, ...] = ()  # COMMON 뒤에 붙는다. 같은 옵션이면 뒤쪽 값이 쓰인다
     base: str = BASE_136M  # COMMON의 --base 값을 바꾼다
     max_moves: int | None = None  # --max-moves-per-forward. None이면 train.py 기본값(128)
+    data_root: str | None = None  # --data-dir의 상위 폴더. None이면 data/processed
+    kappa: float | None = None  # 스타일 항 v2의 κ. None이면 v2를 쓰지 않는다
 
 
 RUNS: dict[str, Run] = {run.run_id: run for run in (
@@ -82,6 +89,15 @@ RUNS: dict[str, Run] = {run.run_id: run for run in (
     Run("R8_270M", "karpov", 0.0, role="270M, α = 0. R8의 270M 짝", base=BASE_270M, max_moves=MAX_MOVES_270M),
     Run("smoke_270M", "tal", 0.0, role="270M 서버 확인·메모리 실측용 50 갱신", base=BASE_270M,
         max_moves=MAX_MOVES_270M, extra=SMOKE_EXTRA),
+    # 스타일 항 v2 파일럿 (Task #20). 1 epoch, 새 분할. 나머지는 R1과 같다
+    Run("P1", "tal", 0.0, role="v2 파일럿. α = 0 대조군", extra=PILOT_EXTRA, data_root=SPLIT20),
+    Run("P2", "smyslov", 0.0, role="v2 파일럿. α = 0 대조군", extra=PILOT_EXTRA, data_root=SPLIT20),
+    Run("P3", "tal", 0.0, role="v2 파일럿. κ = 0", extra=PILOT_EXTRA, data_root=SPLIT20, kappa=0.0),
+    Run("P4", "smyslov", 0.0, role="v2 파일럿. κ = 0", extra=PILOT_EXTRA, data_root=SPLIT20, kappa=0.0),
+    Run("P5", "tal", 0.0, role="v2 파일럿. κ = 1", extra=PILOT_EXTRA, data_root=SPLIT20, kappa=1.0),
+    Run("P6", "smyslov", 0.0, role="v2 파일럿. κ = 1", extra=PILOT_EXTRA, data_root=SPLIT20, kappa=1.0),
+    Run("smoke_target", "tal", 0.0, role="v2 서버 확인용 50 갱신. P5와 갱신 수·평가 설정만 다르다",
+        extra=PILOT_EXTRA + SMOKE_EXTRA, data_root=SPLIT20, kappa=1.0),
 )}
 
 
@@ -105,6 +121,11 @@ def train_args(run_id: str) -> list[str]:
         args += [option, run.base if option == "--base" else value]
     if run.max_moves is not None:
         args += ["--max-moves-per-forward", str(run.max_moves)]
+    if run.data_root is not None:
+        args += ["--data-dir", f"{run.data_root}/{run.player}"]
+    if run.kappa is not None:
+        args += ["--style-target", f"style/target20_{run.player}.json", "--kappa", repr(run.kappa),
+                 "--style-eta", ETA, "--style-vmax", VMAX]
     args += ["--alpha", repr(run.alpha), "--lam", repr(run.lam), "--seed", str(run.seed), *run.extra, "--resume"]
     return args
 

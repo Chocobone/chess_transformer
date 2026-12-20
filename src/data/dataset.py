@@ -8,6 +8,7 @@ q 캐시(`base_q_{베이스 이름}.npz`)는 `scripts/cache_base_q.py`가 만든
 
 스타일 항을 쓸 때는 특성 캐시(`features.npz`, `scripts/label_features.py merge`)와 정규화 통계(`style/norm.json`)를
 함께 넘긴다(`StyleInputs`). 특성의 합법수 개수와 순서는 q 캐시와 같아야 하며, 정규화한 f̃를 돌려준다.
+스타일 항 v2(`StyleInputs.ply`)는 국면의 ply도 함께 쓴다.
 """
 
 import json
@@ -50,6 +51,7 @@ class Batch:
     q_base: torch.Tensor  # [M] 베이스의 q(s, a)
     target_idx: torch.Tensor  # [B] 기사가 둔 수가 그 국면의 합법수 중 몇 번째인지
     features: torch.Tensor | None = None  # [M, F] 정규화한 스타일 특성 f̃ (스타일 항을 쓸 때만)
+    ply: torch.Tensor | None = None  # [B] 국면의 ply (스타일 항 v2를 쓸 때만)
 
     @property
     def num_positions(self) -> int:
@@ -70,12 +72,13 @@ class StyleInputs:
 
     features: Path  # 특성 캐시 features.npz (정규화 전)
     norm: Path  # style/norm.json
+    ply: bool = False  # 국면의 ply도 읽는다 (스타일 항 v2)
 
 
 class PositionDataset(Dataset):
     """한 항목 = 한 국면: (FEN, 기사가 둔 수의 행동 번호, 캐시의 합법수 행동 번호, 캐시의 베이스 q).
 
-    style을 넘기면 항목 끝에 그 국면 합법수의 f̃[A, F]가 붙는다.
+    style을 넘기면 항목 끝에 그 국면 합법수의 f̃[A, F]가 붙고, style.ply면 그 뒤에 ply가 붙는다.
     """
 
     def __init__(self, data_dir: Path, split: str, base: str | Path, style: StyleInputs | None = None):
@@ -96,6 +99,7 @@ class PositionDataset(Dataset):
                 "전처리를 다시 했다면 캐시도 다시 만든다"
             )
         self.features = None if style is None else self.read_features(style, split)
+        self.ply = [int(record["ply"]) for record in records] if style is not None and style.ply else None
 
     def read_features(self, style: StyleInputs, split: str) -> np.ndarray:
         """그 split의 f̃ [M, F] (float32). 합법수 개수나 순서가 q 캐시와 다르면 오류."""
@@ -116,7 +120,9 @@ class PositionDataset(Dataset):
     def __getitem__(self, index: int) -> tuple:
         span = slice(self.offsets[index], self.offsets[index + 1])
         item = (self.fens[index], int(self.targets[index]), self.actions[span], self.q[span])
-        return item if self.features is None else (*item, self.features[span])
+        if self.features is None:
+            return item
+        return (*item, self.features[span]) if self.ply is None else (*item, self.features[span], self.ply[index])
 
 
 def collate_fn(items: list[tuple]) -> Batch:
@@ -132,6 +138,7 @@ def collate_fn(items: list[tuple]) -> Batch:
         q_base=torch.from_numpy(np.concatenate(q)),
         target_idx=target_index(action_ids, owner, torch.tensor(targets)),
         features=torch.from_numpy(np.concatenate(rest[0])) if rest else None,
+        ply=torch.tensor(rest[1]) if len(rest) > 1 else None,
     )
 
 
@@ -162,5 +169,6 @@ def split_by_moves(batch: Batch, max_moves: int) -> list[Batch]:
             q_base=batch.q_base[span],
             target_idx=batch.target_idx[first:last],
             features=None if batch.features is None else batch.features[span],
+            ply=None if batch.ply is None else batch.ply[first:last],
         ))
     return chunks

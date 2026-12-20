@@ -188,7 +188,9 @@ PAIRS_270M = {"R1_270M": "R1", "R2_270M": "R2", "R8_270M": "R8", "smoke_270M": "
 
 def test_136m_commands_are_unchanged():
     # α > 0 학습(Task #18)은 test_style_runs_follow_criteria가 확인한다
-    ready = [run_id for run_id, run in runs.RUNS.items() if run.alpha == 0 and run.base == runs.BASE_136M]
+    # v2 파일럿(Task #20)은 test_style_target.py가 확인한다
+    ready = [run_id for run_id, run in runs.RUNS.items()
+             if run.alpha == 0 and run.base == runs.BASE_136M and run.data_root is None]
     assert ready == list(GOLDEN_136M)
     for run_id, command in GOLDEN_136M.items():
         assert " ".join(runs.train_args(run_id)) == command

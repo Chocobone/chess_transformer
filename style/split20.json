@@ -1,0 +1,81 @@
+{
+  "seed": 20,
+  "ratio": 0.05,
+  "players": {
+    "tal": {
+      "games": {
+        "confirm": 112,
+        "dev": 112,
+        "train": 2006
+      },
+      "positions": {
+        "confirm": 4136,
+        "dev": 3895,
+        "train": 71462
+      },
+      "fen_in_train": {
+        "dev": 0.19897304236200256,
+        "confirm": 0.2043036750483559
+      },
+      "sha256": {
+        "tal/train.jsonl": "ca476985fbd437804c0da9d2b623cabd6aabfc7c4d7a449d27229b1cc3d17c39",
+        "tal/val.jsonl": "af6aeeb59b622940e3a542bd3d41fdc41a7303740f596e29ee4c1dbdbdea874f",
+        "tal/base_q_136M.npz": "07923cc30efdd8254702504b12cef86494cd074417520ad8a150a301ea19aac3",
+        "tal/features.npz": "06b78d93edbe0b5a961cad8dde1a5fc09f09a35ee78607885f69add5b7d878ee",
+        "confirm/tal/val.jsonl": "7b285e6334ea7149efc5ed6a9e83be18b7a7b126d117dc00146c5220fd55c924",
+        "confirm/tal/base_q_136M.npz": "9b826b6031550ba66b46fcb2e3d42e85f8477984b1c3aef617b9318f6d491342",
+        "confirm/tal/features.npz": "d0b52fed27727ad416c3c1a41d9fa04cc82d304782be53a0ce578e85863f6ff8"
+      }
+    },
+    "karpov": {
+      "games": {
+        "confirm": 116,
+        "dev": 116,
+        "train": 2079
+      },
+      "positions": {
+        "confirm": 5010,
+        "dev": 4873,
+        "train": 86510
+      },
+      "fen_in_train": {
+        "dev": 0.21383131541145084,
+        "confirm": 0.1906187624750499
+      },
+      "sha256": {
+        "karpov/train.jsonl": "47664375468a500d4a5581d2ff83cdfdedb118f58c44c4204302217e1d91004a",
+        "karpov/val.jsonl": "7a95689b692a11cd50858093709d78b926f5972a17a2747f65f5a085dad46fe4",
+        "karpov/base_q_136M.npz": "d426d5a13dc5f4c94aa64fbfe6a8921c624154cab8eaec06a87eb1b556ad5184",
+        "karpov/features.npz": "c5296d75c4e821e9c4e77f27a232e57c5b86e78b108b907dec249baf0da184d6",
+        "confirm/karpov/val.jsonl": "6c3674b42d5260e45ff0ca3b7a0e2d3a54bc0318762b7bc150b369317135c4e2",
+        "confirm/karpov/base_q_136M.npz": "cf50f351ce0fd16f198460eeb642ae7aba67f71bfb54020fef2423693292a1eb",
+        "confirm/karpov/features.npz": "5629c3af66fcf137ffb956d10c8923ec73fabfe17395fc2e5f7c8fba55213c52"
+      }
+    },
+    "smyslov": {
+      "games": {
+        "confirm": 122,
+        "dev": 122,
+        "train": 2200
+      },
+      "positions": {
+        "confirm": 4803,
+        "dev": 4783,
+        "train": 83592
+      },
+      "fen_in_train": {
+        "dev": 0.16725904244198203,
+        "confirm": 0.1736414740787008
+      },
+      "sha256": {
+        "smyslov/train.jsonl": "8408b627e98e41a5619ce9e29f79109fc0d407a4fbc6ee8787822024adb01ea4",
+        "smyslov/val.jsonl": "df7991888a865bdcacd636c7cbf1a0332e501fedb164f1b3021bfaea300b9e33",
+        "smyslov/base_q_136M.npz": "4caecdc2463871a0032a6524c7d3ee437a592fbc5f1374925a44864d93add83d",
+        "smyslov/features.npz": "d5a0b9c2a868474007fed15292430ca1c9aed86381ee30e655e8a2f44b695fc5",
+        "confirm/smyslov/val.jsonl": "1d22121c805653b3024e199ba1db0ffe89848ec3d18919890f05ace905dcf7f5",
+        "confirm/smyslov/base_q_136M.npz": "cf06b392df6185b7b392aa73afc0f1b207bc3b873596feee6f9ef49c043c9305",
+        "confirm/smyslov/features.npz": "0a8804664dda617d47e279760dece9bef7cb71f21abf8e35f03ca4fbfc0ac324"
+      }
+    }
+  }
+}

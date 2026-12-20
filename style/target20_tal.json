@@ -1,0 +1,42 @@
+{
+  "player": "tal",
+  "features": [
+    "complexity",
+    "material",
+    "king_attack",
+    "simplify"
+  ],
+  "split": "split20/train",
+  "min_ply": 20,
+  "min_legal_moves": 2,
+  "base": "136M",
+  "temperature": 0.02,
+  "gap": [
+    0.028511555335790476,
+    0.004347961047253563,
+    0.05113407933055753,
+    0.010062227184483727
+  ],
+  "common": [
+    1.3738197680600884e-05,
+    0.010872297374754208,
+    0.050361338446058945,
+    0.0530060885897913
+  ],
+  "contrast": [
+    0.028497817138109876,
+    -0.006524336327500645,
+    0.0007727408844985864,
+    -0.04294386140530757
+  ],
+  "positions": 51200,
+  "share": 0.7164646945229632,
+  "sha256": {
+    "norm": "53932184be38151297297a40cd224591ea0f86ab8ae3ea268982dbfef28df753",
+    "train_jsonl": "ca476985fbd437804c0da9d2b623cabd6aabfc7c4d7a449d27229b1cc3d17c39",
+    "content": {
+      "base_q_136M.npz": "07923cc30efdd8254702504b12cef86494cd074417520ad8a150a301ea19aac3",
+      "features.npz": "06b78d93edbe0b5a961cad8dde1a5fc09f09a35ee78607885f69add5b7d878ee"
+    }
+  }
+}

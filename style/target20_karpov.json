@@ -1,0 +1,42 @@
+{
+  "player": "karpov",
+  "features": [
+    "complexity",
+    "material",
+    "king_attack",
+    "simplify"
+  ],
+  "split": "split20/train",
+  "min_ply": 20,
+  "min_legal_moves": 2,
+  "base": "136M",
+  "temperature": 0.02,
+  "gap": [
+    -0.01471408459023984,
+    0.013088762094593677,
+    0.03656698993043856,
+    0.040195012263422474
+  ],
+  "common": [
+    1.3738197680600884e-05,
+    0.010872297374754208,
+    0.050361338446058945,
+    0.0530060885897913
+  ],
+  "contrast": [
+    -0.01472782278792044,
+    0.002216464719839469,
+    -0.013794348515620385,
+    -0.012811076326368825
+  ],
+  "positions": 65515,
+  "share": 0.7573112934920818,
+  "sha256": {
+    "norm": "53932184be38151297297a40cd224591ea0f86ab8ae3ea268982dbfef28df753",
+    "train_jsonl": "47664375468a500d4a5581d2ff83cdfdedb118f58c44c4204302217e1d91004a",
+    "content": {
+      "base_q_136M.npz": "d426d5a13dc5f4c94aa64fbfe6a8921c624154cab8eaec06a87eb1b556ad5184",
+      "features.npz": "c5296d75c4e821e9c4e77f27a232e57c5b86e78b108b907dec249baf0da184d6"
+    }
+  }
+}

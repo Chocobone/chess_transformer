@@ -1,0 +1,42 @@
+{
+  "player": "smyslov",
+  "features": [
+    "complexity",
+    "material",
+    "king_attack",
+    "simplify"
+  ],
+  "split": "split20/train",
+  "min_ply": 20,
+  "min_legal_moves": 2,
+  "base": "136M",
+  "temperature": 0.02,
+  "gap": [
+    -0.013756256152508833,
+    0.015180168982415384,
+    0.06338294607718076,
+    0.1087610263214677
+  ],
+  "common": [
+    1.3738197680600884e-05,
+    0.010872297374754208,
+    0.050361338446058945,
+    0.0530060885897913
+  ],
+  "contrast": [
+    -0.013769994350189434,
+    0.004307871607661176,
+    0.013021607631121812,
+    0.0557549377316764
+  ],
+  "positions": 61470,
+  "share": 0.7353574504737296,
+  "sha256": {
+    "norm": "53932184be38151297297a40cd224591ea0f86ab8ae3ea268982dbfef28df753",
+    "train_jsonl": "8408b627e98e41a5619ce9e29f79109fc0d407a4fbc6ee8787822024adb01ea4",
+    "content": {
+      "base_q_136M.npz": "4caecdc2463871a0032a6524c7d3ee437a592fbc5f1374925a44864d93add83d",
+      "features.npz": "d5a0b9c2a868474007fed15292430ca1c9aed86381ee30e655e8a2f44b695fc5"
+    }
+  }
+}

@@ -137,6 +137,31 @@ python -m src.train.train --player tal --base base_model/270M.pt --out runs/tal_
 - **메모리**: 특성은 국면당 합법수 × 4개(float32)라 GPU 메모리에 거의 영향이 없다. CPU에서 136M을 float32로 돌릴 때는 `--max-moves-per-forward 32`로 Docker 7.8 GiB 안에 들었다(최대 5.84 GiB, 128에서는 메모리 부족).
 - **α 값**: a₁·a₂는 `scripts/measure_alpha.py`로 학습 시작 시점의 기울기 비에서 정한다 (기준 문서 6.2절, `gpu_train/README.md` 9절).
 
+### 스타일 항 v2 (`--style-target`, Task #20)
+
+기사의 실제 특성 값에 맞추고 멈추는 스타일 항이다. 설계와 규칙은 `mydocs/tech/style_term_v2.md`에 있다. 위의 스타일 항(`--alpha`)과는 함께 쓸 수 없다.
+
+```
+δ(s)    = E_π[f̃(s,·)] − E_{π₀}[f̃(s,·)]          (ply ≥ 20, 합법수 2개 이상인 국면만)
+L_style = −(1/|B|) Σ v · δ(s)
+갱신 뒤  v ← v + η · |B₂₀|/|B| · (t − 평균 δ),  ‖v‖ > V이면 길이를 V로 줄인다
+목표     t = g + κ · d                          (g: 기사의 격차, d: 세 기사 평균을 뺀 격차)
+```
+
+| 인자 | 파일럿 값 | 설명 |
+|---|---|---|
+| `--style-target` | `style/target20_{기사}.json` | 목표 파일. 적으면 v2를 쓴다. `--alpha 0`이어야 한다 |
+| `--kappa` | 0, 1 | 0은 실제 기사 값에 맞춘다(재현). 1은 기사 사이의 차이를 키운다(증폭) |
+| `--style-eta` | 0.003 | v 갱신 속도 |
+| `--style-vmax` | 2.53933 | v 길이 상한 |
+
+- **네 인자는 함께 적는다.** 하나라도 빠지면 시작 전에 멈춘다
+- **자료**: 새 분할 `data/split20/`(train′)으로 학습한다. 서버에서는 `python -m src.style.split`으로 만들고, "style/split20.json과 같다"가 나와야 한다. 시작할 때 train′, q 캐시, 특성 캐시, `norm.json`이 목표를 잰 자료와 같은지 해시로 확인한다
+- **로그**: `train` 기록에 `style_v`(v), `style_shift`(직전 기록 뒤 모든 갱신의 평균 이동량, 갱신 전 정책), `style_positions`, `style_updates`, `style_capped`(상한에 닿은 갱신 수)가 있다. 첫 갱신의 이동량은 `style_start`에 있다
+- **재개**: v가 체크포인트에 들어간다. 목표나 η가 바뀌면 재개를 거부한다
+- **설정**: 네 인자와 관련 키는 v2를 쓸 때만 `config.json`에 적힌다. 그래서 기존 학습 폴더의 대조와 재개는 그대로다
+- **파일럿 결과 (2026-12-21)**: 본 학습을 권고하지 않았다. η = 0.003에서는 1 epoch 안에 목표까지 가지 못했다 (v가 끝까지 커지는 중이었다). 다시 쓰려면 η나 학습 길이를 먼저 다시 정해야 한다 (`mydocs/report/task_m100_20_report.md`)
+
 ### GPU 메모리와 `--max-moves-per-forward`
 
 국면 32개의 합법수(약 600~1,300개)를 한 번에 역전파하면 메모리가 부족하므로, 합법수 한도 이하의 묶음으로 나눠 기울기를 누적한 뒤 한 번 갱신한다. **이 값을 바꿔도 학습 결과는 같고 속도와 메모리만 달라진다.**

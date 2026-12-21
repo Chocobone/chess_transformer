@@ -570,6 +570,23 @@ cat runs/gpu/logs/alpha_*.out             # 끝에 "a₁ = …, a₂ = … (세 
 - 학습과 같은 설정이다: rank 16, LoRA alpha 32, temperature 0.02, 합법수 한도 128, CUDA면 bfloat16
 - 결과 `runs/gpu/alpha/alpha.json`을 로컬로 가져와 `mydocs/test_result/`에 정리한다. 값은 α > 0 학습 전에 기준 문서에 정정으로 기록하고 `runs.py`에 넣는다 (11절)
 
+### 스타일 항 v2 파일럿 (P1~P6, Task #20)
+
+새 분할 `data/split20/`으로 1 epoch를 학습한다. P1·P2는 α = 0, P3·P4는 κ = 0, P5·P6은 κ = 1이고, 앞이 탈, 뒤가 스미슬로프다 (학습 가이드 "스타일 항 v2").
+
+```bash
+python -m src.style.split                      # 분할 생성. "style/split20.json과 같다"가 나와야 한다
+bash gpu_train/submit.sh smoke_target          # 50갱신. 50갱신 평균 이동량 길이 ≤ 0.005인지 본다
+for r in P1 P2 P3 P4 P5 P6; do bash gpu_train/submit.sh $r; done
+DUMP_DATA_ROOT=data/split20 DUMP_OUT=runs/gpu/dump20 \
+  bash gpu_train/submit_dump.sh runs/gpu/P1 runs/gpu/P2 runs/gpu/P3 runs/gpu/P4 runs/gpu/P5 runs/gpu/P6
+```
+
+- 덤프 폴더는 반드시 새로 쓴다 (`dump20`). 기존 `runs/gpu/dump`는 기존 val의 자료다
+- 서버 실측 (RTX A2000, 2026-12-20~21): 학습은 탈 약 2시간 30분(2,234갱신), 스미슬로프 약 2시간 50분(2,613갱신), 여섯 개 약 16시간이다. 덤프는 여섯 모델에 4시간 4분이다
+- 회수: 학습 폴더(`checkpoint.pt` 제외), 학습·덤프 작업 로그, `dump20`을 경로 그대로 한 파일로 묶는다. Task #20에서 쓴 명령은 `mydocs/test_result/task_m100_20_test.md` 1절에 있다
+- 로컬 판단: `python -m src.eval.pilot20` → `runs/eval/task20/pilot.json`, `pilot.md`. GPU가 필요 없다
+
 ## 10. 문제 해결
 
 | 증상 | 원인과 조치 |
